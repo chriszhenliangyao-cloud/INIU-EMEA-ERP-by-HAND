@@ -2,6 +2,7 @@
 
 import { Fragment, useMemo, useRef, useState } from 'react'
 import type { createClient } from '@/lib/supabase/client'
+import { loadPdfjs } from '@/lib/po-pdf-client'
 import { fmtNum } from '@/lib/utils'
 import { extractLines, parsePo, resolveSku, TEMPLATES, type ParsedPo, type SkuMatch } from '@/lib/po-parse'
 import type { SkuOpt, CountryOpt, KaOpt } from './po-shipment-view'
@@ -21,13 +22,6 @@ const sanitize = (s: string) => s.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+
 const CCY = (v: number, ccy: string | null) => (ccy === 'PLN' ? 'zł ' : '€') + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const PRICE = (v: number, ccy: string | null) => (ccy === 'PLN' ? 'zł ' : '€') + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
 const r2 = (n: number) => Math.round(n * 100) / 100
-
-async function loadPdfjs(): Promise<any> {
-  const m: any = await import('pdfjs-dist')
-  const lib = m.default?.getDocument ? m.default : m
-  lib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.js'   // public/ 下的同版本 worker(pdfjs-dist 3.11.174)
-  return lib
-}
 
 export function ImportPoModal({ today, skus, skuAlias, countries, kas, supabase, onClose, onDone }: {
   today: string; skus: SkuOpt[]; skuAlias: SkuAlias[]; countries: CountryOpt[]; kas: KaOpt[]

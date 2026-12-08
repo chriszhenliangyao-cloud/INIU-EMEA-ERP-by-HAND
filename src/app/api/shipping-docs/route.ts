@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { getCurrentUser } from '@/lib/auth/current-user'
-import { matchesSavedShipments, officeProfile, validatedPicks } from '@/lib/shipping-docs/selection'
+import { matchesSavedShipments, officeProfile, validBigbenHsCode, validatedPicks } from '@/lib/shipping-docs/selection'
 import { generateShipmentZip, shipmentZipName } from '@/lib/shipping-docs/generate'
 
 export const runtime = 'nodejs'
@@ -43,7 +43,7 @@ export async function POST(request: NextRequest) {
     const row=byId.get(pick.po_id)
     if(!row||!row.sku?.code||!row.sku.name||row.po_number!==po||row.ka_id!==kaId||row.country_id!==first.country_id||(!historical && (row.po_status==='cancelled'||row.po_status==='new'||pick.qty>Number(row.qty_ordered)-Number(row.delivered_qty||0))))
       return failure('PO 行状态或剩余数量已变化，请刷新后重试。',409)
-    if(profile==='Bigben'&&!/^\d{6,12}$/.test(pick.reference||''))return failure(row.sku.code+'：请填写已核对的 HS Code。',422)
+    if(profile==='Bigben'&&!validBigbenHsCode(pick.reference))return failure(row.sku.code+'：请核对并填写本次 Bigben PO 上该 SKU 的 HS Code。',422)
     if(profile==='ICP'&&!pick.reference)return failure(row.sku.code+'：请填写已核对的 ICP 客户货号。',422)
     lines.push({...pick,sku:row.sku.code,name:row.sku.name,ean:row.sku.ean||'',ordered:Number(row.qty_ordered),standardCartonUnits:row.sku.box_qty,standardCartonSize:row.sku.carton_dim_cm})
   }

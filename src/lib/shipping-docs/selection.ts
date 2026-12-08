@@ -1,3 +1,5 @@
+import { resolveSku, type ParsedPo, type SkuDict } from '../po-parse'
+
 export type OfficeProfile = 'Bigben' | 'Komsa' | 'ICP' | 'LINKU'
 export function officeProfile(name: string | null | undefined): OfficeProfile | null {
   switch (name?.trim().toLowerCase()) {
@@ -8,6 +10,32 @@ export function officeProfile(name: string | null | undefined): OfficeProfile | 
     default: return null
   }
 }
+// Bigben's SOP specifies copying the current PO value. Samples use 10 digits,
+// but the SOP does not impose exactly 10; preserve the original code as text.
+export function validBigbenHsCode(value: string | null | undefined) {
+  return /^[0-9]{6,12}$/.test(value?.trim() ?? '')
+}
+
+export function bigbenHsBySku(poNumber: string, parsed: ParsedPo, dict: SkuDict): Map<string, string> {
+  const result = new Map<string, string>()
+  if (parsed.template !== 'bigben' || parsed.po !== poNumber.trim() || !parsed.ok) return result
+  const found = new Map<string, Set<string>>()
+  for (const line of parsed.lines) {
+    const match = resolveSku(line, dict)
+    if (match.status !== 'ok' || !match.sku) continue // No model/colour guesses.
+    const sku = match.sku.toLowerCase()
+    const values = found.get(sku) ?? new Set<string>()
+    const code = typeof line.extra.hs_code === 'string' ? line.extra.hs_code.trim() : ''
+    values.add(validBigbenHsCode(code) ? code : '')
+    found.set(sku, values)
+  }
+  for (const [sku, values] of found) {
+    const code = values.values().next().value
+    if (values.size === 1 && code) result.set(sku, code)
+  }
+  return result
+}
+
 // The master carton capacity is a default. The shipment confirmation still
 // allows overrides for actual filling and never estimates a tail carton weight.
 export function suggestedCartons(qty: number, unitsPerCarton: number, fullOverride?: number) {

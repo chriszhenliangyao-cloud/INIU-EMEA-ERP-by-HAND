@@ -51,7 +51,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100
 // ───────── 1) PDF → 行(带 x 坐标) ─────────
 /** pdfjsLib: pdfjs-dist 3.x；data: PDF 字节(会被 worker 接管，调用方传副本) */
 export async function extractLines(pdfjsLib: any, data: Uint8Array): Promise<RawLine[]> {
-  const doc = await pdfjsLib.getDocument({ data, useSystemFonts: true }).promise
+  const doc = await pdfjsLib.getDocument({ data, useSystemFonts: true, isEvalSupported: false }).promise
   const lines: RawLine[] = []
   for (let p = 1; p <= doc.numPages; p++) {
     const page = await doc.getPage(p)

@@ -6,7 +6,9 @@ import { createClient } from '@/lib/supabase/client'
 import { fmtNum } from '@/lib/utils'
 import { fmtMoney, stageOf, toEUR, convertMoney, type Batch, type OpsRow, type Stage } from '../../po/_ops'
 import { PoDocsModal } from './po-docs-modal'
-import { officeProfile, suggestedCartons, validatedPicks, type PackingGroup, type ShipmentPick, type SavedShipmentRef, type ShipmentSelection } from '@/lib/shipping-docs/selection'
+import { bigbenHsBySku, officeProfile, suggestedCartons, validBigbenHsCode, validatedPicks, type PackingGroup, type ShipmentPick, type SavedShipmentRef, type ShipmentSelection } from '@/lib/shipping-docs/selection'
+import { extractLines, parsePo, type SkuDict } from '@/lib/po-parse'
+import { loadPdfjs } from '@/lib/po-pdf-client'
 import { ImportPoModal, type SkuAlias } from './import-po-modal'
 import { buildXlsx, downloadXlsx, type XlsxCell, type XlsxMerge, type XlsxStyle } from '@/lib/xlsx'
 
@@ -76,6 +78,15 @@ export function PoShipmentView({ rows, batches, docCounts, plnToEur, skus, skuAl
   const [exportOpen, setExportOpen] = useState(false)
   const [poDetailsOpen, setPoDetailsOpen] = useState(false)
   const [docsPo, setDocsPo] = useState<string | null>(null)
+  const poSkuDict = useMemo<SkuDict>(() => {
+    const byId=new Map(skus.map(s=>[s.id,s.code]))
+    const alias: Record<string,string> = Object.create(null)
+    for(const a of skuAlias) {
+      const code=byId.get(a.sku_id)
+      if(code) alias[a.alias_norm]=code
+    }
+    return {skus,alias}
+  },[skus,skuAlias])
   const [bulkShipGrp, setBulkShipGrp] = useState<Grp | null>(null)   // 打开「选择发货」弹窗的 PO 组
   const [ltGroups, setLtGroups] = useState<Grp[] | null>(null)      // 打开交期编辑器的已选 PO
   // 周台账：选中周 + 显示范围（周数）
@@ -482,7 +493,7 @@ export function PoShipmentView({ rows, batches, docCounts, plnToEur, skus, skuAl
         <a className="text-blue-700 underline" href={latestShipmentDocs.url} download={latestShipmentDocs.filename}>重新下载 Word / Excel</a>
         <button aria-label="关闭" onClick={() => setLatestShipmentDocs(null)}>×</button>
       </div>}
-      {bulkShipGrp && <BulkShipModal key={bulkShipGrp.key} grp={bulkShipGrp} today={today} busy={busy} saved={savedDocBatches}
+      {bulkShipGrp && <BulkShipModal key={bulkShipGrp.key} grp={bulkShipGrp} today={today} busy={busy} saved={savedDocBatches} supabase={supabase} skuDict={poSkuDict}
         onClose={closeBulkShip} onSubmit={submitBulkShip} onGenerate={generateBulkDocs} />}
 
       {addOpen && <AddPoModal today={today} skus={skus} countries={countries} kas={kas} fdPrice={fdPrice} onClose={() => setAddOpen(false)}
@@ -2010,7 +2021,8 @@ function SavedShipmentPicker({poNumber,rows,batchesByPo,onClose,onPick}: {
   </div>
 }
 
-function BulkShipModal({ grp, today, busy, saved, onClose, onSubmit, onGenerate }: {
+function BulkShipModal({ grp, today, busy, saved, supabase, skuDict, onClose, onSubmit, onGenerate }: {
+  supabase: ReturnType<typeof createClient>; skuDict: SkuDict
   grp: Grp; today: string; busy: string | null
   onClose: () => void
   saved: SavedShipmentRef[] | null
@@ -2025,10 +2037,67 @@ function BulkShipModal({ grp, today, busy, saved, onClose, onSubmit, onGenerate 
   const [date, setDate] = useState(saved?.[0]?.ship_date || today)
   const shipDate=saved?.[0]?.ship_date || date
   const profile = officeProfile(grp.ka_name)
-  const [docs, setDocs] = useState<Record<number, {description: string; reference: string; units: string; cartons: string; kg: string; tailUnits: string; tailKg: string}>>(
-    () => Object.fromEntries(grp.lines.map(l => [l.id, {description:l.sku_name || '', reference:'', units:l.box_qty?.toString()||'', cartons:'', kg:l.carton_gross_kg?.toString()||'', tailUnits:'', tailKg:''}]))
+  type Original = {id:number; file_name:string; storage_path:string}
+  const bigbenPo = profile==='Bigben' ? grp.po_number : null
+  const [originals, setOriginals] = useState<Original[]>([])
+  const [originalId, setOriginalId] = useState<number|null>(null)
+  const [sourceStatus, setSourceStatus] = useState('')
+  const [originalHs, setOriginalHs] = useState<Map<string,string>>(() => new Map())
+  // Read only this PO's archived originals under the existing admin access.
+  useEffect(() => {
+    if (!bigbenPo) return
+    let active=true
+    setSourceStatus('正在查找本次 PO 原件…')
+    void (async () => {
+      try {
+        const {data,error}=await supabase.from('po_document').select('id, file_name, storage_path, mime')
+          .eq('po_number',bigbenPo).eq('doc_type','po_original').order('created_at',{ascending:false})
+        if (error) throw error
+        if (!active) return
+        const pdfs=(data??[]).filter(d=>d.mime==='application/pdf'||/\.pdf$/i.test(d.file_name))
+        setOriginals(pdfs)
+        if(pdfs.length===1) setOriginalId(pdfs[0].id)
+        setSourceStatus(pdfs.length>1 ? '有多份 PO 原件，请选择本次发货对应的版本。' : pdfs.length ? '正在读取本次 PO 原件…' : '未找到 PDF 原件，请按当次 Bigben PO 人工填写。')
+      } catch {
+        if(active) setSourceStatus('无法读取归档，请按当次 Bigben PO 人工填写。')
+      }
+    })()
+    return () => { active=false }
+  },[bigbenPo,supabase])
+
+  useEffect(() => {
+    const original = originals.find(d=>d.id===originalId)
+    if (!bigbenPo || !original) return
+    let active=true
+    setSourceStatus('正在读取本次 PO 原件…')
+    void (async () => {
+      try {
+        const {data,error} = await supabase.storage.from('po-docs').download(original.storage_path)
+        if(error||!data||data.size>20*1024*1024) throw new Error('invalid PDF')
+        if(!active) return
+        const p = parsePo(await extractLines(await loadPdfjs(),new Uint8Array(await data.arrayBuffer())))
+        if(!active) return
+        const codes = bigbenHsBySku(bigbenPo,p,skuDict)
+        setOriginalHs(codes)
+        setSourceStatus(codes.size ? '已从所选 PO 带入能精确匹配的 SKU；留空项请核对原件。' : '未能核实这份原件中的编码，请按当次 Bigben PO 人工填写。')
+      } catch {
+        if(active) setSourceStatus('原件无法解析，请按当次 Bigben PO 人工填写。')
+      }
+    })()
+    return () => { active=false }
+  },[bigbenPo, originals, originalId, skuDict, supabase])
+  const [docs, setDocs] = useState<Record<number, {description: string; reference?: string; units: string; cartons: string; kg: string; tailUnits: string; tailKg: string}>>(
+    () => Object.fromEntries(grp.lines.map(l => [l.id, {description:l.sku_name || '', units:l.box_qty?.toString()||'', cartons:'', kg:l.carton_gross_kg?.toString()||'', tailUnits:'', tailKg:''}]))
   )
   const [docError, setDocError] = useState('')
+  const referenceFor = (l: OpsRow) => docs[l.id].reference ?? (profile==='Bigben' ? originalHs.get(l.sku_code.toLowerCase()) : undefined) ?? ''
+  const chooseOriginal = (id: number|null) => {
+    setOriginalHs(new Map())
+    setOriginalId(id)
+    setSourceStatus(id ? '正在读取本次 PO 原件…' : '请选择对应版本，或按当次 Bigben PO 人工填写。')
+    setDocs(prev=>Object.fromEntries(Object.entries(prev).map(([id,values])=>[id,{...values,reference:undefined}])))
+    setDocError('')
+  }
   // 每行：是否勾选 + 本次发货数量（默认全选、发满剩余量）
   const [pick, setPick] = useState<Record<number, { on: boolean; qty: number }>>(
     () => Object.fromEntries(grp.lines.map(l => [l.id, { on: rem(l) > 0, qty: Math.max(rem(l), 0) }])),
@@ -2069,10 +2138,13 @@ function BulkShipModal({ grp, today, busy, saved, onClose, onSubmit, onGenerate 
           packing.push({units:tail, cartons:1, grossKg:Number(f.tailKg)})
         }
         if (profile && !f.description.trim()) throw new Error(l.sku_code + '：请填写原 PO 商品描述。')
-        if ((profile==='Bigben' && !/^\d{6,12}$/.test(f.reference.trim())) || (profile==='ICP' && !f.reference.trim()))
-          throw new Error(l.sku_code + '：请填写已核对的客户参考字段。')
+        const reference=referenceFor(l).trim()
+        if (profile==='Bigben' && !validBigbenHsCode(reference))
+          throw new Error(l.sku_code + '：请核对并填写本次 Bigben PO 上该 SKU 的 HS Code。')
+        if (profile==='ICP' && !reference)
+          throw new Error(l.sku_code + '：请填写 ICP 客户货号。')
         if(profile && packing.reduce((n,g)=>n+g.units*g.cartons,0)!==q) throw new Error(l.sku_code + '：实际装箱总件数与发货量不一致。')
-        return { po_id:l.id, qty:q, poDescription:f.description, reference:f.reference, packing, shipment_id:savedByLine.get(l.id)?.id }
+        return { po_id:l.id, qty:q, poDescription:f.description, reference, packing, shipment_id:savedByLine.get(l.id)?.id }
       }).filter(p => p.qty > 0)
       if (!picks.length) throw new Error('请至少勾选一个 SKU 并填写发货数量。')
       await onGenerate(validatedPicks(picks),shipDate,gk)
@@ -2129,6 +2201,16 @@ function BulkShipModal({ grp, today, busy, saved, onClose, onSubmit, onGenerate 
 
         {profile ? <div className="mt-3 max-h-[37vh] overflow-y-auto rounded-xl border p-3">
           <p className="text-xs text-gray-600">仅点击「生成发货资料」时才检查下面的资料。已从 SKU Master Data 带入标准箱规，并按本次发货数量计算建议箱数。与实际装箱不符时可修改，尾箱实重需补填。</p>
+          {bigbenPo && <div className="mt-2 rounded bg-blue-50 px-2 py-1.5 text-xs text-gray-700">
+            <p>HS Code 以当次 Bigben PO 的 SKU 行为准，写入送货单和箱唛，不影响确认发货。</p>
+            {originals.length>1 && <label className="mt-1 block">PO 原件版本
+              <select className="ml-2 rounded border px-1" disabled={locked} value={originalId??''} onChange={e=>chooseOriginal(Number(e.target.value)||null)}>
+                <option value="">请选择</option>
+                {originals.map(d=><option key={d.id} value={d.id}>{d.file_name} · #{d.id}</option>)}
+              </select>
+            </label>}
+            <p className="mt-1" role="status">{sourceStatus}</p>
+          </div>}
           {selected.map(l => {
             const f = docs[l.id]
             const q = qtyFor(l)
@@ -2145,12 +2227,12 @@ function BulkShipModal({ grp, today, busy, saved, onClose, onSubmit, onGenerate 
             <legend className="font-mono font-semibold">{l.sku_code}</legend>
             {specs.length>0 && <p className="col-span-full text-gray-500">{specs.join(' · ')}</p>}
             {([
-              ['description','送货单商品描述（与 PO 不同时可改）'], ...(profile==='Bigben' ? [['reference','HS Code']] : profile==='ICP' ? [['reference','ICP 客户货号']] : []),
+              ['description','送货单商品描述（与 PO 不同时可改）'], ...(profile==='Bigben' ? [['reference','HS Code（本次 Bigben PO）']] : profile==='ICP' ? [['reference','ICP 客户货号']] : []),
               ['units','整箱件数'], ['cartons','整箱数（可改）'], ['kg','每整箱毛重 (kg)'], ['tailUnits','尾箱件数（如有）'], ['tailKg','尾箱实重 (kg)']
             ] as [keyof typeof docs[number], string][]).map(([field,label]) =>
               <label key={field} className={field==='description' ? 'col-span-2' : ''}>{label}
-                <input value={f[field]} placeholder={field==='cartons'||field==='tailUnits' ? inferred[field] : undefined} onChange={e=>setDocs(prev=>({...prev,[l.id]:{...prev[l.id],[field]:e.target.value}}))}
-                  inputMode={field==='description' || field==='reference' ? 'text' : 'decimal'} className="mt-0.5 w-full rounded border px-2 py-1" />
+                <input value={field==='reference' ? referenceFor(l) : f[field]} placeholder={field==='cartons'||field==='tailUnits' ? inferred[field] : undefined} onChange={e=>setDocs(prev=>({...prev,[l.id]:{...prev[l.id],[field]:e.target.value}}))}
+                  inputMode={field==='reference' && profile==='Bigben' ? 'numeric' : field==='description' || field==='reference' ? 'text' : 'decimal'} className="mt-0.5 w-full rounded border px-2 py-1" />
               </label>)}
           </fieldset>})}
           {docError && <p role="alert" className="mt-2 text-xs text-red-700">{docError}</p>}

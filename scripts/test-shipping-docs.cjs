@@ -6,7 +6,8 @@ const ExcelJS=require('exceljs')
 const JSZip=require('jszip')
 require.extensions['.ts']=(mod,file)=>mod._compile(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText,file)
 const {generateShipmentZip}=require('../src/lib/shipping-docs/generate.ts')
-const {validatedPicks,officeProfile,suggestedCartons,matchesSavedShipments}=require('../src/lib/shipping-docs/selection.ts')
+const {validatedPicks,officeProfile,suggestedCartons,matchesSavedShipments,validBigbenHsCode,bigbenHsBySku}=require('../src/lib/shipping-docs/selection.ts')
+const {extractLines,parsePo}=require('../src/lib/po-parse.ts')
 const selection={po_id:1,qty:95,poDescription:'Test PO description',reference:'8507600090',packing:[{units:40,cartons:2,grossKg:8},{units:15,cartons:1,grossKg:3.4}]}
 assert.equal(officeProfile('Tech Linku'),'LINKU')
 assert.equal(officeProfile('Coolblue'),null)
@@ -27,10 +28,50 @@ assert.throws(()=>validatedPicks([selection,selection]),/重复/)
 assert.throws(()=>validatedPicks([{...selection,qty:96}]),/装箱总件数/)
 assert.throws(()=>validatedPicks([{...selection,packing:[]}]),/装箱信息/)
 assert.throws(()=>validatedPicks([{...selection,packing:[{...selection.packing[0],grossKg:0}]}]),/正数/)
+// Minimal, real text PDF in the same Bigben column layout; no private PO fixture.
+function bigbenPdf(po) {
+  const line=(y,cells)=>cells.map(([x,value])=>'BT /F1 10 Tf '+x+' '+y+' Td ('+value+') Tj ET').join('\n')
+  const stream=[
+    line(720,[[20,'Bigben Connected']]),
+    line(700,[[20,'COMMANDE N. '+po+' 08/12/2026']]),
+    line(650,[[20,'PB-A'],[105,'Bank'],[192,'2'],[235,'12,00'],[295,'0507600090'],[365,'24,00'],[420,'12/12/2026'],[500,'Route']]),
+    line(630,[[20,'CUSTOMER B'],[105,'Cable'],[192,'3'],[235,'4,00'],[295,'8544429090'],[365,'12,00'],[420,'12/12/2026'],[500,'Route']]),
+    line(590,[[20,'Nombre total de pieces : 5']]),
+    line(577,[[20,'Total HT 36,00']]),
+  ].join('\n')
+  const objs=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Length '+Buffer.byteLength(stream)+' >>\nstream\n'+stream+'\nendstream']
+  let pdf='%PDF-1.4\n'; const offsets=[]
+  for(const [i,obj] of objs.entries()){offsets.push(Buffer.byteLength(pdf));pdf+=(i+1)+' 0 obj\n'+obj+'\nendobj\n'}
+  const start=Buffer.byteLength(pdf)
+  pdf+='xref\n0 6\n0000000000 65535 f \n'+offsets.map(x=>String(x).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+start+'\n%%EOF\n'
+  return new Uint8Array(Buffer.from(pdf))
+}
+const dict={skus:[{code:'PB-A',name:'Test bank'},{code:'CB-B',name:'Test cable'},{code:'CB-Black',name:'Black variant'}],alias:{'customer b':'CB-B'}}
+assert.ok(validBigbenHsCode('0507600090'))
+assert.ok(validBigbenHsCode('85076000')) // SOP does not prescribe exactly ten for manual fallback.
+assert.ok(!validBigbenHsCode('8507 600090'))
+assert.ok(!validBigbenHsCode(''))
 ;(async()=>{
+ const pdfjs=require('pdfjs-dist/legacy/build/pdf.js')
+ const parsed=parsePo(await extractLines(pdfjs,bigbenPdf('74649')))
+ assert.equal(parsed.ok,true,JSON.stringify(parsed.checks))
+ const codes=bigbenHsBySku('74649',parsed,dict)
+ assert.deepEqual([...codes],[['pb-a','0507600090'],['cb-b','8544429090']])
+ assert.equal(bigbenHsBySku('wrong-po',parsed,dict).size,0)
+ assert.equal(bigbenHsBySku('74649',{...parsed,ok:false},dict).size,0)
+ assert.equal(bigbenHsBySku('74649',{...parsed,template:'icp'},dict).size,0)
+ const swapped={...parsed.lines[0],extra:{hs_code:'8507600001'}}
+ const variant={...parsed.lines[1],raw_code:'CB',raw_desc:'Black'}
+ const others=bigbenHsBySku('74649',{...parsed,lines:[...parsed.lines,swapped,variant]},dict)
+ assert.ok(!others.has('pb-a'))
+ assert.ok(!others.has('cb-black'))
+ console.log('Bigben: real PDF extraction, exact and approved alias matching, PO and conflict rejection')
  for(const profile of ['Bigben','Komsa','ICP','LINKU']){
    const po='DEMO-DO-NOT-SHIP'
-   const lines=[{...selection,sku:'TEST-BLACK',name:'Test & safe external name',ean:'0000000000000',ordered:150,standardCartonUnits:40,standardCartonSize:'32 x 30 x 34 cm'}]
+   const lines=[{...selection,reference:profile==='Bigben' ? codes.get('pb-a') : selection.reference,sku:'TEST-BLACK',name:'Test & safe external name',ean:'0000000000000',ordered:150,standardCartonUnits:40,standardCartonSize:'32 x 30 x 34 cm'}]
    const zip=await JSZip.loadAsync(await generateShipmentZip({profile,po,date:'2026-12-08',lines}),{checkCRC32:true})
    const names=Object.keys(zip.files).filter(x=>!zip.files[x].dir)
    assert.equal(names.length,3);assert.ok(names.every(x=>x.endsWith('.xlsx')||x.endsWith('.docx')))
@@ -46,6 +87,7 @@ assert.throws(()=>validatedPicks([{...selection,packing:[{...selection.packing[0
    assert.equal(dn.getCell(dr,profile==='ICP'?7:6).value,150)
    assert.equal(dn.getCell(dr,profile==='ICP'?6:3).value,'Test PO description')
    assert.equal(dn.getCell(dr+1,2).value,null)
+   if(profile==='Bigben') assert.equal(dn.getCell(dr,4).value,'0507600090')
    assert.equal(pl.getCell('D4').value,95)
    const qtycol={ICP:10,LINKU:10}[profile]||9
    assert.equal(pl.getCell(pr,qtycol).value.result,80)
@@ -56,6 +98,8 @@ assert.throws(()=>validatedPicks([{...selection,packing:[{...selection.packing[0
    assert.deepEqual([...xml.matchAll(/QTY: (\d+)/g)].map(m=>Number(m[1])),[40,40,15])
    assert.equal((xml.match(/w:type="page"/g)||[]).length,2)
    assert.ok(xml.includes('Test &amp; safe external name'))
+   if(profile==='Bigben') assert.equal((xml.match(/HS Code: 0507600090/g)||[]).length,3)
+   else assert.ok(!xml.includes('HS Code: 0507600090'))
    assert.ok(!xml.includes('undefined'))
    console.log(profile+': 3 Office files; ordered 150, shipped 95, 3 matching labels')
  }
