@@ -6,7 +6,7 @@ import { createClient } from '@/lib/supabase/client'
 import { fmtNum } from '@/lib/utils'
 import { fmtMoney, stageOf, toEUR, convertMoney, type Batch, type OpsRow, type Stage } from '../../po/_ops'
 import { PoDocsModal } from './po-docs-modal'
-import { bigbenHsBySku, officeProfile, suggestedCartons, validBigbenHsCode, validatedPicks, type PackingGroup, type ShipmentPick, type SavedShipmentRef, type ShipmentSelection } from '@/lib/shipping-docs/selection'
+import { bigbenHsBySku, officeProfile, shipmentQuantityLimit, suggestedCartons, validBigbenHsCode, validatedPicks, type PackingGroup, type ShipmentPick, type SavedShipmentRef, type ShipmentSelection } from '@/lib/shipping-docs/selection'
 import { extractLines, parsePo, type SkuDict } from '@/lib/po-parse'
 import { loadPdfjs } from '@/lib/po-pdf-client'
 import { ImportPoModal, type SkuAlias } from './import-po-modal'
@@ -88,6 +88,8 @@ export function PoShipmentView({ rows, batches, docCounts, plnToEur, skus, skuAl
     return {skus,alias}
   },[skus,skuAlias])
   const [bulkShipGrp, setBulkShipGrp] = useState<Grp | null>(null)   // 打开「选择发货」弹窗的 PO 组
+  const [remainingMode, setRemainingMode] = useState<{date:string; leaveOpen:boolean} | null>(null)
+
   const [ltGroups, setLtGroups] = useState<Grp[] | null>(null)      // 打开交期编辑器的已选 PO
   // 周台账：选中周 + 显示范围（周数）
   const [ledgerWeek, setLedgerWeek] = useState<string | null>(null)
@@ -342,11 +344,25 @@ export function PoShipmentView({ rows, batches, docCounts, plnToEur, skus, skuAl
       setBusy(null)
     }
   }
-  const closeBulkShip = () => { setBulkShipGrp(null); setSavedDocBatches(null) }
+  const closeBulkShip = () => { setBulkShipGrp(null); setSavedDocBatches(null); setRemainingMode(null) }
+  const openRemaining = (g: Grp, key: string, leaveOpen = false) => {
+    if (!g.po_number || !officeProfile(g.ka_name)) return false
+    setSavedDocBatches(null)
+    setRemainingMode({date:dateOf(key),leaveOpen})
+    setBulkShipGrp(g)
+    return true
+  }
+  const shipGroupRemaining = (g: Grp, key: string) => {
+    if (openRemaining(g,key)) return
+    const remaining=g.lines.reduce((total,line)=>total+shipmentQuantityLimit(line.qty,line.delivered_qty),0)
+    if (confirm(`把整张 PO 的全部剩余量（共 ${fmtNum(remaining)}）在 ${dateOf(key)} 发出？\n发完将自动归入 Shipped。`))
+      markShipped(g.lines,key)
+  }
   // 发完全部剩余量 → 该行结清，自动归 Shipped
   const shipRemaining = (l: OpsRow, key: string) => {
     const remaining = l.qty - (l.delivered_qty ?? 0)
     if (remaining <= 0) { alert('这一行已全部发完。'); return }
+    if (openRemaining(groupByPo([l])[0],key)) return
     if (!confirm(`把 ${l.sku_code} 的全部剩余量 ${remaining} 在 ${dateOf(key)} 发出？\n发完该行将结清并归入 Shipped。`)) return
     addBatches([{ po_id: l.id, qty: remaining, ship_date: dateOf(key) }], key)
   }
@@ -354,6 +370,7 @@ export function PoShipmentView({ rows, batches, docCounts, plnToEur, skus, skuAl
   const partialRemaining = (l: OpsRow, key: string) => {
     const remaining = l.qty - (l.delivered_qty ?? 0)
     if (remaining <= 1) { alert(`剩余仅 ${remaining}，请直接用「发余量」发完。`); return }
+    if (openRemaining(groupByPo([l])[0],key,true)) return
     const input = prompt(`部分发货 — 本次发货数量（剩余 ${remaining}，需小于 ${remaining}）：`, '')
     if (input == null) return
     const n = Math.floor(Number(input))
@@ -470,9 +487,9 @@ export function PoShipmentView({ rows, batches, docCounts, plnToEur, skus, skuAl
           <div className="rounded-[10px] overflow-hidden mt-2.5" style={{ borderLeft: `3px solid ${m.a}` }}>
             <div className="overflow-x-auto max-h-[600px] overflow-y-auto border border-gray-100 border-l-0 rounded-r-[10px]">
               {grouped && <GroupedTable stage={active} meta={m} rows={list} open={open} toggle={toggle} busy={busy} dateOf={dateOf} setDate={(k, v) => setDates(p => ({ ...p, [k]: v }))} today={today}
-                onConfirm={confirmPo} onCancel={cancelPo} onCancelLine={cancelLine} onShip={markShipped} onPartial={markPartial} onBulkShip={setBulkShipGrp} poSearch={poSearch} docCounts={docCounts} onDocs={setDocsPo} kaProps={kaProps} />}
+                onConfirm={confirmPo} onCancel={cancelPo} onCancelLine={cancelLine} onShip={markShipped} onPartial={markPartial} onBulkShip={g=>{setRemainingMode(null);setSavedDocBatches(null);setBulkShipGrp(g)}} poSearch={poSearch} docCounts={docCounts} onDocs={setDocsPo} kaProps={kaProps} />}
               {active === 'partial' && <PartialGroupedTable meta={m} rows={list} batchesByPo={batchesByPo} open={open} toggle={toggle} busy={busy}
-                dateOf={dateOf} setDate={(k, v) => setDates(p => ({ ...p, [k]: v }))} today={today} onShipGroup={markShipped} onShipRemaining={shipRemaining} onPartialRemaining={partialRemaining} onReopen={reopen} onPatchBatch={patchBatch} onSaveNotes={saveLineNotes} poSearch={poSearch} docCounts={docCounts} onDocs={setDocsPo} kaProps={kaProps} />}
+                dateOf={dateOf} setDate={(k, v) => setDates(p => ({ ...p, [k]: v }))} today={today} onShipGroup={shipGroupRemaining} onShipRemaining={shipRemaining} onPartialRemaining={partialRemaining} onReopen={reopen} onPatchBatch={patchBatch} onSaveNotes={saveLineNotes} poSearch={poSearch} docCounts={docCounts} onDocs={setDocsPo} kaProps={kaProps} />}
               {active === 'shipped' && <ShippedGroupedTable meta={m} rows={list} batchesByPo={batchesByPo} open={open} toggle={toggle} busy={busy} today={today}
                 onReopen={reopen} onPatchBatch={patchBatch} onSaveNotes={saveLineNotes} onDeliverGroup={deliverGroup} excByLine={excByLine} onLoss={(grp, pre) => setLossGrp({ grp, pre })} poSearch={poSearch} docCounts={docCounts} onDocs={setDocsPo} kaProps={kaProps} />}
               {active === 'cancelled' && <CancelledTable meta={m} rows={list} busy={busy} open={open} toggle={toggle} onReopen={reopen} onReason={editReason} excItems={excItems} onExcReason={editExcReason} onExcRemove={removeException} onExcPatch={patchException} today={today} poSearch={poSearch} docCounts={docCounts} onDocs={setDocsPo} kaProps={kaProps} />}
@@ -493,7 +510,7 @@ export function PoShipmentView({ rows, batches, docCounts, plnToEur, skus, skuAl
         <a className="text-blue-700 underline" href={latestShipmentDocs.url} download={latestShipmentDocs.filename}>重新下载 Word / Excel</a>
         <button aria-label="关闭" onClick={() => setLatestShipmentDocs(null)}>×</button>
       </div>}
-      {bulkShipGrp && <BulkShipModal key={bulkShipGrp.key} grp={bulkShipGrp} today={today} busy={busy} saved={savedDocBatches} supabase={supabase} skuDict={poSkuDict}
+      {bulkShipGrp && <BulkShipModal key={bulkShipGrp.key} grp={bulkShipGrp} today={today} busy={busy} saved={savedDocBatches} remainingMode={remainingMode} supabase={supabase} skuDict={poSkuDict}
         onClose={closeBulkShip} onSubmit={submitBulkShip} onGenerate={generateBulkDocs} />}
 
       {addOpen && <AddPoModal today={today} skus={skus} countries={countries} kas={kas} fdPrice={fdPrice} onClose={() => setAddOpen(false)}
@@ -508,7 +525,7 @@ export function PoShipmentView({ rows, batches, docCounts, plnToEur, skus, skuAl
         onGenerateSaved={rows.some(r=>r.po_number===docsPo && !!officeProfile(r.ka_name) && (batchesByPo.get(r.id)||[]).some(b=>b.ship_date&&b.qty>0))
           ? () => { setDocHistoryPo(docsPo); setDocsPo(null) } : undefined} />}
       {docHistoryPo && <SavedShipmentPicker poNumber={docHistoryPo} rows={rows} batchesByPo={batchesByPo} onClose={()=>setDocHistoryPo(null)}
-        onPick={(grp,saved)=>{setDocHistoryPo(null);setSavedDocBatches(saved);setBulkShipGrp(grp)}} />}
+        onPick={(grp,saved)=>{setDocHistoryPo(null);setRemainingMode(null);setSavedDocBatches(saved);setBulkShipGrp(grp)}} />}
     </div>
   )
 }
@@ -792,7 +809,7 @@ function GroupedTable({ stage, meta, rows, open, toggle, busy, dateOf, setDate, 
 function PartialGroupedTable({ meta, rows, batchesByPo, open, toggle, busy, dateOf, setDate, today, onShipGroup, onShipRemaining, onPartialRemaining, onReopen, onPatchBatch, onSaveNotes, poSearch, docCounts, onDocs, kaProps }: {
   meta: StageMeta; rows: OpsRow[]; batchesByPo: Map<number, Batch[]>; open: Set<string>; toggle: (k: string) => void; busy: string | null
   dateOf: (k: string) => string; setDate: (k: string, v: string) => void; today: string
-  onShipGroup: (lines: OpsRow[], key: string) => void
+  onShipGroup: (g: Grp, key: string) => void
   onShipRemaining: (l: OpsRow, key: string) => void; onPartialRemaining: (l: OpsRow, key: string) => void
   onReopen: (id: number, key: string) => void
   onPatchBatch: (batchId: number, patch: Record<string, any>, key: string) => void
@@ -832,7 +849,7 @@ function PartialGroupedTable({ meta, rows, batchesByPo, open, toggle, busy, date
                 <td className="px-3 py-2.5" onClick={e => e.stopPropagation()}>
                   <div className="flex items-center gap-1.5 justify-center">
                     <input type="date" value={dateOf(gk)} max={today} onChange={e => setDate(gk, e.target.value)} className="lg-date" />
-                    <button onClick={() => { if (confirm(`把整张 PO ${g.lines.length} 个 SKU 的全部剩余量（共 ${fmtNum(g.remaining)}）在 ${dateOf(gk)} 发出？\n发完将自动归入 Shipped。`)) onShipGroup(g.lines, gk) }}
+                    <button onClick={() => onShipGroup(g,gk)}
                       disabled={busy === gk} className="btn b-green whitespace-nowrap">{busy === gk ? '…' : `🚚 整单发余量 (${fmtNum(g.remaining)})`}</button>
                   </div>
                 </td>
@@ -2021,11 +2038,12 @@ function SavedShipmentPicker({poNumber,rows,batchesByPo,onClose,onPick}: {
   </div>
 }
 
-function BulkShipModal({ grp, today, busy, saved, supabase, skuDict, onClose, onSubmit, onGenerate }: {
+function BulkShipModal({ grp, today, busy, saved, remainingMode, supabase, skuDict, onClose, onSubmit, onGenerate }: {
   supabase: ReturnType<typeof createClient>; skuDict: SkuDict
   grp: Grp; today: string; busy: string | null
   onClose: () => void
   saved: SavedShipmentRef[] | null
+  remainingMode: {date:string; leaveOpen:boolean} | null
   onSubmit: (picks: ShipmentSelection[], ship_date: string, key: string) => void
   onGenerate: (picks: ShipmentPick[], ship_date: string, key: string) => Promise<void>
 }) {
@@ -2033,8 +2051,9 @@ function BulkShipModal({ grp, today, busy, saved, supabase, skuDict, onClose, on
   const shipping = busy===gk, generating=busy==='docs:'+gk
   const locked=shipping||generating
   const savedByLine=new Map(saved?.map(b=>[b.po_id,b]))
-  const rem = (l: OpsRow) => l.qty - (l.delivered_qty ?? 0)
-  const [date, setDate] = useState(saved?.[0]?.ship_date || today)
+  const rem = (l: OpsRow) => shipmentQuantityLimit(l.qty,l.delivered_qty)
+  const limit = (l: OpsRow) => shipmentQuantityLimit(l.qty,l.delivered_qty,remainingMode?.leaveOpen)
+  const [date, setDate] = useState(saved?.[0]?.ship_date ?? remainingMode?.date ?? today)
   const shipDate=saved?.[0]?.ship_date || date
   const profile = officeProfile(grp.ka_name)
   type Original = {id:number; file_name:string; storage_path:string}
@@ -2100,17 +2119,17 @@ function BulkShipModal({ grp, today, busy, saved, supabase, skuDict, onClose, on
   }
   // 每行：是否勾选 + 本次发货数量（默认全选、发满剩余量）
   const [pick, setPick] = useState<Record<number, { on: boolean; qty: number }>>(
-    () => Object.fromEntries(grp.lines.map(l => [l.id, { on: rem(l) > 0, qty: Math.max(rem(l), 0) }])),
+    () => Object.fromEntries(grp.lines.map(l => [l.id, { on: limit(l) > 0, qty: remainingMode?.leaveOpen ? 0 : limit(l) }])),
   )
   const setLine = (id: number, patch: Partial<{ on: boolean; qty: number }>) =>
     setPick(p => ({ ...p, [id]: { ...p[id], ...patch } }))
-  const allOn = grp.lines.every(l => pick[l.id]?.on)
-  const toggleAll = (on: boolean) => setPick(Object.fromEntries(grp.lines.map(l => [l.id, { on: on && rem(l) > 0, qty: pick[l.id]?.qty ?? Math.max(rem(l), 0) }])))
-  const fillAll = () => setPick(Object.fromEntries(grp.lines.map(l => [l.id, { on: rem(l) > 0, qty: Math.max(rem(l), 0) }])))
+  const allOn = grp.lines.filter(l=>limit(l)>0).every(l => pick[l.id]?.on)
+  const toggleAll = (on: boolean) => setPick(Object.fromEntries(grp.lines.map(l => [l.id, { on: on && limit(l) > 0, qty: pick[l.id]?.qty ?? limit(l) }])))
+  const fillAll = () => setPick(Object.fromEntries(grp.lines.map(l => [l.id, { on: limit(l) > 0, qty: limit(l) }])))
 
   const visibleLines = saved ? grp.lines.filter(l => savedByLine.has(l.id)) : grp.lines
   const selected = visibleLines.filter(l => saved || (pick[l.id]?.on && (pick[l.id]?.qty ?? 0) > 0))
-  const qtyFor = (l: OpsRow) => saved ? Number(savedByLine.get(l.id)?.qty ?? 0) : Math.min(Math.floor(pick[l.id]?.qty || 0), rem(l))
+  const qtyFor = (l: OpsRow) => saved ? Number(savedByLine.get(l.id)?.qty ?? 0) : Math.min(Math.floor(pick[l.id]?.qty || 0), limit(l))
   const totalUnits = selected.reduce((s, l) => s + qtyFor(l), 0)
   const partialCount = saved ? 0 : selected.filter(l => pick[l.id].qty < rem(l)).length
 
@@ -2155,12 +2174,13 @@ function BulkShipModal({ grp, today, busy, saved, supabase, skuDict, onClose, on
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={locked ? undefined : onClose}>
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-[860px] p-5 max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-1">
-          <div className="text-lg font-semibold text-gray-900">{saved ? "补出发货资料" : "◑ 选择发货"} · <span className="font-mono text-base">{grp.po_number ?? '（无 PO #）'}</span></div>
+          <div className="text-lg font-semibold text-gray-900">{saved ? "补出发货资料" : remainingMode?.leaveOpen ? "◑ 余量再发一批" : remainingMode ? "◑ 选择发余量" : "◑ 选择发货"} · <span className="font-mono text-base">{grp.po_number ?? '（无 PO #）'}</span></div>
           <button disabled={locked} onClick={onClose} className="text-gray-400 hover:text-gray-600 text-xl leading-none">×</button>
         </div>
         <div className="text-xs text-gray-400 mb-3">{grp.country_flag} {grp.country_code} · {grp.ka_name ?? '-'} · {saved ? "此批次已保存。可以补录尾箱资料后生成文件，不会重新发货。" : "确认发货只保存本次 SKU 和数量；如资料未齐，可稍后补出。"}</div>
 
-        {!saved && <div className="flex items-center gap-3 mb-2 text-xs">
+        {!saved && remainingMode?.leaveOpen && <p className="mb-2 text-xs text-gray-600">填写本批数量，至少留 1 件未发；要发完请用「发余量」。</p>}
+        {!saved && !remainingMode?.leaveOpen && <div className="flex items-center gap-3 mb-2 text-xs">
           <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={allOn} disabled={locked} onChange={e => toggleAll(e.target.checked)} /> 全选</label>
           <button disabled={locked} onClick={fillAll} className="text-blue-600 hover:underline">全部发满剩余量</button>
         </div>}
@@ -2179,7 +2199,7 @@ function BulkShipModal({ grp, today, busy, saved, supabase, skuDict, onClose, on
             </thead>
             <tbody className="divide-y divide-gray-100">
               {visibleLines.map(l => {
-                const r = rem(l); const p = pick[l.id]; const done = !saved && r <= 0
+                const r = rem(l); const p = pick[l.id]; const done = !saved && limit(l) <= 0
                 return (
                   <tr key={l.id} className={p?.on ? 'bg-sky-50/40' : done ? 'opacity-40' : ''}>
                     <td className="py-1.5 px-3"><input type="checkbox" checked={!!saved || !!p?.on} disabled={!!saved || locked || done} onChange={e => setLine(l.id, { on: e.target.checked })} /></td>
@@ -2188,8 +2208,8 @@ function BulkShipModal({ grp, today, busy, saved, supabase, skuDict, onClose, on
                     <td className="py-1.5 px-2 text-right tabular-nums text-gray-500">{fmtNum(l.qty)}</td>
                     <td className="py-1.5 px-2 text-right tabular-nums font-medium">{saved ? '–' : done ? <span className="text-emerald-600 text-[11px]">已发完</span> : fmtNum(r)}</td>
                     <td className="py-1.5 px-2 text-right">
-                      <input type="number" min={0} max={saved ? qtyFor(l) : r} disabled={!!saved || locked || done || !p?.on} value={saved ? qtyFor(l) : p?.qty ?? 0}
-                        onChange={e => setLine(l.id, { qty: Math.max(0, Math.min(Math.floor(Number(e.target.value) || 0), r)) })}
+                      <input type="number" min={0} max={saved ? qtyFor(l) : limit(l)} disabled={!!saved || locked || done || !p?.on} value={saved ? qtyFor(l) : p?.qty ?? 0}
+                        onChange={e => setLine(l.id, { qty: Math.max(0, Math.min(Math.floor(Number(e.target.value) || 0), limit(l))) })}
                         className="w-20 text-right border border-gray-300 rounded-md px-2 py-1 text-[12px] disabled:bg-gray-50 disabled:text-gray-300" />
                     </td>
                   </tr>

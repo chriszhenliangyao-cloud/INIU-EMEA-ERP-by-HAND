@@ -6,7 +6,7 @@ const ExcelJS=require('exceljs')
 const JSZip=require('jszip')
 require.extensions['.ts']=(mod,file)=>mod._compile(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText,file)
 const {generateShipmentZip}=require('../src/lib/shipping-docs/generate.ts')
-const {validatedPicks,officeProfile,suggestedCartons,matchesSavedShipments,validBigbenHsCode,bigbenHsBySku}=require('../src/lib/shipping-docs/selection.ts')
+const {validatedPicks,officeProfile,suggestedCartons,matchesSavedShipments,shipmentQuantityLimit,validBigbenHsCode,bigbenHsBySku}=require('../src/lib/shipping-docs/selection.ts')
 const {extractLines,parsePo}=require('../src/lib/po-parse.ts')
 const selection={po_id:1,qty:95,poDescription:'Test PO description',reference:'8507600090',packing:[{units:40,cartons:2,grossKg:8},{units:15,cartons:1,grossKg:3.4}]}
 assert.equal(officeProfile('Tech Linku'),'LINKU')
@@ -17,6 +17,12 @@ assert.ok(!matchesSavedShipments(historical,[{id:44,po_id:1,qty:94,ship_date:'20
 assert.ok(!matchesSavedShipments(historical,[{id:44,po_id:1,qty:95,ship_date:'2026-12-09'}],'2026-12-08'))
 assert.throws(()=>validatedPicks([{...selection,shipment_id:44},{...selection,po_id:2}]),/混用/)
 
+assert.equal(shipmentQuantityLimit(4446,4314),132)
+assert.equal(shipmentQuantityLimit(4446,4314,true),131)
+assert.equal(shipmentQuantityLimit(1530,1480),50)
+assert.equal(shipmentQuantityLimit(1530,1530),0)
+assert.equal(shipmentQuantityLimit(1530,1529,true),0)
+assert.deepEqual(suggestedCartons(shipmentQuantityLimit(4446,4314),114),{full:1,tail:18})
 assert.deepEqual(suggestedCartons(114,114),{full:1,tail:0})
 assert.deepEqual(suggestedCartons(144,72),{full:2,tail:0})
 assert.deepEqual(suggestedCartons(95,40),{full:2,tail:15})
@@ -103,5 +109,18 @@ assert.ok(!validBigbenHsCode(''))
    assert.ok(!xml.includes('undefined'))
    console.log(profile+': 3 Office files; ordered 150, shipped 95, 3 matching labels')
  }
+ const tail={...selection,qty:132,shipment_id:7,packing:[{units:114,cartons:1,grossKg:19.2},{units:18,cartons:1,grossKg:3.4}]}
+ const remainder=validatedPicks([tail])
+ assert.ok(matchesSavedShipments(remainder,[{id:7,po_id:1,qty:132,ship_date:'2026-12-08'}],'2026-12-08'))
+ assert.ok(!matchesSavedShipments(remainder,[{id:6,po_id:1,qty:4314,ship_date:'2026-12-08'}],'2026-12-08'))
+ const tailZip=await JSZip.loadAsync(await generateShipmentZip({profile:'Komsa',po:'DEMO-REMAINDER',date:'2026-12-08',lines:[{
+   ...remainder[0],sku:'TEST-SKU',ean:'0000000000000',name:'Test remainder',ordered:4446,standardCartonUnits:114,
+ }]}))
+ const tailDn=new ExcelJS.Workbook()
+ await tailDn.xlsx.load(await tailZip.file(Object.keys(tailZip.files).find(n=>n.endsWith('DeliveryNote.xlsx'))).async('nodebuffer'))
+ assert.equal(tailDn.worksheets[0].getCell(14,6).value,4446)
+ assert.equal(tailDn.worksheets[0].getCell(14,7).value,132)
+ console.log('Partial: 4,446 ordered / 4,314 previously sent / 132 on this batch’s delivery note only')
+
 })().catch(err=>{console.error(err);process.exitCode=1})
 

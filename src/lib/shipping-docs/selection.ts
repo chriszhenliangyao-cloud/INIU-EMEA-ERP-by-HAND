@@ -45,6 +45,11 @@ export function suggestedCartons(qty: number, unitsPerCarton: number, fullOverri
   const full = fullOverride ?? inferred
   return { full, tail: validUnits ? Math.max(0,validQty-full*validUnits) : null }
 }
+// A further partial shipment must leave stock on the PO line.
+export function shipmentQuantityLimit(ordered: number, shipped: number | null, leaveOpen = false) {
+  return Math.max(0, ordered - (shipped ?? 0) - (leaveOpen ? 1 : 0))
+}
+
 export type PackingGroup = { units: number; cartons: number; grossKg: number }
 
 export type ShipmentSelection = { po_id: number; qty: number }
