@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/client'
 import { fmtNum } from '@/lib/utils'
 import { fmtMoney, stageOf, toEUR, convertMoney, type Batch, type OpsRow, type Stage } from '../../po/_ops'
 import { PoDocsModal } from './po-docs-modal'
+import { officeProfile, validatedPicks, type PackingGroup, type ShipmentPick } from '@/lib/shipping-docs/selection'
 import { ImportPoModal, type SkuAlias } from './import-po-modal'
 import { buildXlsx, downloadXlsx, type XlsxCell, type XlsxMerge, type XlsxStyle } from '@/lib/xlsx'
 
@@ -58,6 +59,9 @@ export function PoShipmentView({ rows, batches, docCounts, plnToEur, skus, skuAl
   const router = useRouter()
   const today = useRef(new Date().toISOString().slice(0, 10)).current
 
+  const [latestShipmentDocs, setLatestShipmentDocs] = useState<{url: string; filename: string} | null>(null)
+  const bulkSubmitting = useRef(false)
+  useEffect(() => () => { if (latestShipmentDocs) URL.revokeObjectURL(latestShipmentDocs.url) }, [latestShipmentDocs])
   const [active, setActive] = useState<Stage>('toship')
   const [busy, setBusy] = useState<string | null>(null)     // 'line:12' / 'grp:PO123'
   const [dates, setDates] = useState<Record<string, string>>({})   // 行/组 → 发货日
@@ -269,11 +273,60 @@ export function PoShipmentView({ rows, batches, docCounts, plnToEur, skus, skuAl
     addBatches([{ po_id: l.id, qty: n, ship_date: dateOf(key) }], key)
   }
   // 「选择发货」弹窗提交：一次性对所选 SKU 各按指定数量建批次（各行独立结算 → 发满归 Shipped、未满归 Partial）
-  const submitBulkShip = async (picks: { po_id: number; qty: number }[], ship_date: string, key: string) => {
-    const b = picks.filter(p => p.qty > 0).map(p => ({ ...p, ship_date }))
+  const submitBulkShip = async (picks: ShipmentPick[], ship_date: string, key: string) => {
+    if (bulkSubmitting.current || !bulkShipGrp) return
+    const b = picks.map(({po_id, qty}) => ({ po_id, qty, ship_date }))
     if (!b.length) { alert('请至少选择一个 SKU 并填写发货数量。'); return }
-    await addBatches(b, key)
-    setBulkShipGrp(null)
+    bulkSubmitting.current = true
+    setBusy(key)
+    let phase: 'generation' | 'saving' | 'saved' = 'generation'
+    try {
+      let download: { blob: Blob; filename: string } | null = null
+      if (officeProfile(bulkShipGrp.ka_name)) {
+        const response = await fetch('/api/shipping-docs', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ date: ship_date, picks }),
+        })
+        const type = response.headers.get('content-type') || ''
+        if (!response.ok || !type.includes('application/zip')) {
+          const info = await response.json().catch(() => ({}))
+          throw new Error(typeof info.error === 'string' ? info.error : '无法生成发货资料，请重新登录后重试。')
+        }
+        const blob = await response.blob()
+        if (!blob.size) throw new Error('生成的资料包为空。')
+        const filename = response.headers.get('content-disposition')?.match(/filename="([a-zA-Z0-9_.-]+)"/)?.[1] || 'Shipment-Documents.zip'
+        download = { blob, filename }
+      }
+      phase = 'saving'
+      const { error } = await supabase.from('po_shipment').insert(b)
+      if (error) {
+        if (!error.code) throw error
+        alert('发货未保存，资料未下载：' + error.message); return
+      }
+      phase = 'saved'
+      setLedgerWeek(isoWeekKey(ship_date))
+      setBulkShipGrp(null)
+      router.refresh()
+      if (download) {
+        const url = URL.createObjectURL(download.blob)
+        setLatestShipmentDocs({ url, filename: download.filename })
+        const anchor = document.createElement('a')
+        anchor.href = url; anchor.download = download.filename
+        document.body.appendChild(anchor); anchor.click(); anchor.remove()
+      }
+    } catch (cause) {
+      if (phase === 'saving') {
+        setBulkShipGrp(null); router.refresh()
+        alert('没有收到发货保存回执。请先刷新核对已发数量，不要重复确认。')
+      } else if (phase === 'saved') {
+        alert('发货已保存，请勿重复确认。浏览器未能自动下载资料，请尝试页面上的重新下载。')
+      } else {
+        alert((cause instanceof Error ? cause.message : '生成资料失败。') + ' 未提交发货。')
+      }
+    } finally {
+      bulkSubmitting.current = false
+      setBusy(null)
+    }
   }
   // 发完全部剩余量 → 该行结清，自动归 Shipped
   const shipRemaining = (l: OpsRow, key: string) => {
@@ -420,6 +473,11 @@ export function PoShipmentView({ rows, batches, docCounts, plnToEur, skus, skuAl
       {lossGrp && <LossModal grp={lossGrp.grp} pre={lossGrp.pre} today={today} busy={busy} batchesByPo={batchesByPo} excByLine={excByLine}
         onClose={() => setLossGrp(null)} onSubmit={submitLoss} />}
 
+      {latestShipmentDocs && <div className="fixed bottom-5 right-5 z-40 flex items-center gap-3 rounded-lg border border-emerald-200 bg-white px-4 py-2 text-sm shadow">
+        <span>发货资料已生成</span>
+        <a className="text-blue-700 underline" href={latestShipmentDocs.url} download={latestShipmentDocs.filename}>重新下载 Word / Excel</a>
+        <button aria-label="关闭" onClick={() => setLatestShipmentDocs(null)}>×</button>
+      </div>}
       {bulkShipGrp && <BulkShipModal grp={bulkShipGrp} today={today} busy={busy}
         onClose={() => setBulkShipGrp(null)} onSubmit={submitBulkShip} />}
 
@@ -1913,11 +1971,16 @@ function LossModal({ grp, pre, today, busy, batchesByPo, excByLine, onClose, onS
 function BulkShipModal({ grp, today, busy, onClose, onSubmit }: {
   grp: Grp; today: string; busy: string | null
   onClose: () => void
-  onSubmit: (picks: { po_id: number; qty: number }[], ship_date: string, key: string) => void
+  onSubmit: (picks: ShipmentPick[], ship_date: string, key: string) => void
 }) {
   const gk = `grp:${grp.key}`
   const rem = (l: OpsRow) => l.qty - (l.delivered_qty ?? 0)
   const [date, setDate] = useState(today)
+  const profile = officeProfile(grp.ka_name)
+  const [docs, setDocs] = useState<Record<number, {description: string; reference: string; units: string; cartons: string; kg: string; tailUnits: string; tailKg: string}>>(
+    () => Object.fromEntries(grp.lines.map(l => [l.id, {description:'', reference:'', units:l.units_per_carton?.toString()||'', cartons:'', kg:l.carton_gross_kg?.toString()||'', tailUnits:'', tailKg:''}]))
+  )
+  const [docError, setDocError] = useState('')
   // 每行：是否勾选 + 本次发货数量（默认全选、发满剩余量）
   const [pick, setPick] = useState<Record<number, { on: boolean; qty: number }>>(
     () => Object.fromEntries(grp.lines.map(l => [l.id, { on: rem(l) > 0, qty: Math.max(rem(l), 0) }])),
@@ -1933,17 +1996,33 @@ function BulkShipModal({ grp, today, busy, onClose, onSubmit }: {
   const partialCount = selected.filter(l => pick[l.id].qty < rem(l)).length
 
   const submit = () => {
-    const picks = selected.map(l => ({ po_id: l.id, qty: Math.min(Math.floor(pick[l.id].qty), rem(l)) })).filter(p => p.qty > 0)
-    if (!picks.length) { alert('请至少勾选一个 SKU 并填写发货数量。'); return }
-    onSubmit(picks, date, gk)
+    if (!date || busy === gk) return
+    setDocError('')
+    try {
+      const picks = selected.map(l => {
+        const q = Math.min(Math.floor(pick[l.id].qty), rem(l))
+        const f = docs[l.id]
+        const packing: PackingGroup[] = []
+        if (f.cartons && f.cartons !== '0') packing.push({units:Number(f.units), cartons:Number(f.cartons), grossKg:Number(f.kg)})
+        if (f.tailUnits || f.tailKg) packing.push({units:Number(f.tailUnits), cartons:1, grossKg:Number(f.tailKg)})
+        if (profile && !f.description.trim()) throw new Error(l.sku_code + '：请填写原 PO 商品描述。')
+        if ((profile==='Bigben' && !/^\d{6,12}$/.test(f.reference.trim())) || (profile==='ICP' && !f.reference.trim()))
+          throw new Error(l.sku_code + '：请填写已核对的客户参考字段。')
+        if(profile && packing.reduce((n,g)=>n+g.units*g.cartons,0)!==q) throw new Error(l.sku_code + '：实际装箱总件数与发货量不一致。')
+        return { po_id:l.id, qty:q, poDescription:f.description, reference:f.reference, packing }
+      }).filter(p => p.qty > 0)
+      if (!picks.length) throw new Error('请至少勾选一个 SKU 并填写发货数量。')
+      if (profile) validatedPicks(picks)
+      onSubmit(picks,date,gk)
+    } catch (e) { setDocError(e instanceof Error ? e.message : '发货资料核对失败。') }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={busy===gk ? undefined : onClose}>
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-[860px] p-5 max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-1">
           <div className="text-lg font-semibold text-gray-900">◑ 选择发货 · <span className="font-mono text-base">{grp.po_number ?? '（无 PO #）'}</span></div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-xl leading-none">×</button>
+          <button disabled={busy===gk} onClick={onClose} className="text-gray-400 hover:text-gray-600 text-xl leading-none">×</button>
         </div>
         <div className="text-xs text-gray-400 mb-3">{grp.country_flag} {grp.country_code} · {grp.ka_name ?? '-'} · 勾选要发的 SKU 并填数量（可只发一部分）。发满剩余量的行归 <span className="text-emerald-600">Shipped</span>，未发满的进 <span className="text-sky-600">Partial</span> 继续跟。</div>
 
@@ -1985,6 +2064,22 @@ function BulkShipModal({ grp, today, busy, onClose, onSubmit }: {
             </tbody>
           </table>
         </div>
+
+        {profile ? <div className="mt-3 max-h-[37vh] overflow-y-auto rounded-xl border p-3">
+          <p className="text-xs text-gray-600">确认发货会为勾选的 SKU 生成 Word 箱唛、Excel 箱单和送货单。请核对实际装箱，尾箱单独填写。</p>
+          {selected.map(l => <fieldset key={l.id} disabled={busy===gk} className="mt-2 grid grid-cols-2 gap-2 border-t pt-2 text-xs sm:grid-cols-4">
+            <legend className="font-mono font-semibold">{l.sku_code}</legend>
+            {([
+              ['description','原 PO 商品描述'], ...(profile==='Bigben' ? [['reference','HS Code']] : profile==='ICP' ? [['reference','ICP 客户货号']] : []),
+              ['units','整箱件数'], ['cartons','实际整箱数'], ['kg','每整箱毛重 (kg)'], ['tailUnits','尾箱件数（如有）'], ['tailKg','尾箱实重 (kg)']
+            ] as [keyof typeof docs[number], string][]).map(([field,label]) =>
+              <label key={field} className={field==='description' ? 'col-span-2' : ''}>{label}
+                <input value={docs[l.id][field]} onChange={e=>setDocs(prev=>({...prev,[l.id]:{...prev[l.id],[field]:e.target.value}}))}
+                  inputMode={field==='description' || field==='reference' ? 'text' : 'decimal'} className="mt-0.5 w-full rounded border px-2 py-1" />
+              </label>)}
+          </fieldset>)}
+          {docError && <p role="alert" className="mt-2 text-xs text-red-700">{docError}</p>}
+        </div> : <p className="mt-2 text-xs text-amber-800">该客户尚无经验证的自动出单模板，确认将仅按原流程发货。</p>}
 
         <div className="flex items-center justify-between gap-3 mt-3 flex-wrap">
           <div className="flex items-center gap-2 text-sm">

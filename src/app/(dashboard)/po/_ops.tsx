@@ -32,6 +32,7 @@ export type OpsRow = {
   id: number; po_date: string; po_number: string | null; notes: string | null
   ship_date: string | null; delivery_date: string | null; po_status: string | null
   sku_code: string; sku_name: string; ean: string | null
+  units_per_carton?: number | null; carton_gross_kg?: number | null
   country_code: string; country_flag: string; ka_name: string | null
   cancel_reason?: string | null
   /** Shipped 车道里展示的「部分发货行」：qty = 已发合计，partial_total = 订购量（余量仍在 Partial 车道） */
