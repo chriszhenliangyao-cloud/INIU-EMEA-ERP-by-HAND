@@ -41,6 +41,7 @@ function bigbenPdf(po) {
     line(720,[[20,'Bigben Connected']]),
     line(700,[[20,'COMMANDE N. '+po+' 08/12/2026']]),
     line(650,[[20,'PB-A'],[105,'Bank'],[192,'2'],[235,'12,00'],[295,'0507600090'],[365,'24,00'],[420,'12/12/2026'],[500,'Route']]),
+    line(644,[[105,'EAN : 6978018650248']]),
     line(630,[[20,'CUSTOMER B'],[105,'Cable'],[192,'3'],[235,'4,00'],[295,'8544429090'],[365,'12,00'],[420,'12/12/2026'],[500,'Route']]),
     line(590,[[20,'Nombre total de pieces : 5']]),
     line(577,[[20,'Total HT 36,00']]),
@@ -55,7 +56,7 @@ function bigbenPdf(po) {
   pdf+='xref\n0 6\n0000000000 65535 f \n'+offsets.map(x=>String(x).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+start+'\n%%EOF\n'
   return new Uint8Array(Buffer.from(pdf))
 }
-const dict={skus:[{code:'PB-A',name:'Test bank'},{code:'CB-B',name:'Test cable'},{code:'CB-Black',name:'Black variant'}],alias:{'customer b':'CB-B'}}
+const dict={skus:[{code:'PB-A-Black',name:'Test bank',ean:'6978018650248'},{code:'CB-B',name:'Test cable'},{code:'CB-Black',name:'Black variant'}],alias:{'customer b':'CB-B'}}
 assert.ok(validBigbenHsCode('0507600090'))
 assert.ok(validBigbenHsCode('85076000')) // SOP does not prescribe exactly ten for manual fallback.
 assert.ok(!validBigbenHsCode('8507 600090'))
@@ -64,20 +65,22 @@ assert.ok(!validBigbenHsCode(''))
  const pdfjs=require('pdfjs-dist/legacy/build/pdf.js')
  const parsed=parsePo(await extractLines(pdfjs,bigbenPdf('74649')))
  assert.equal(parsed.ok,true,JSON.stringify(parsed.checks))
+ assert.equal(parsed.lines[0].ean,'6978018650248')
+ assert.equal(parsed.lines[0].raw_desc,'Bank')
  const codes=bigbenHsBySku('74649',parsed,dict)
- assert.deepEqual([...codes],[['pb-a','0507600090'],['cb-b','8544429090']])
+ assert.deepEqual([...codes],[['pb-a-black','0507600090'],['cb-b','8544429090']])
  assert.equal(bigbenHsBySku('wrong-po',parsed,dict).size,0)
  assert.equal(bigbenHsBySku('74649',{...parsed,ok:false},dict).size,0)
  assert.equal(bigbenHsBySku('74649',{...parsed,template:'icp'},dict).size,0)
  const swapped={...parsed.lines[0],extra:{hs_code:'8507600001'}}
  const variant={...parsed.lines[1],raw_code:'CB',raw_desc:'Black'}
  const others=bigbenHsBySku('74649',{...parsed,lines:[...parsed.lines,swapped,variant]},dict)
- assert.ok(!others.has('pb-a'))
+ assert.ok(!others.has('pb-a-black'))
  assert.ok(!others.has('cb-black'))
  console.log('Bigben: real PDF extraction, exact and approved alias matching, PO and conflict rejection')
  for(const profile of ['Bigben','Komsa','ICP','LINKU']){
    const po='DEMO-DO-NOT-SHIP'
-   const lines=[{...selection,reference:profile==='Bigben' ? codes.get('pb-a') : selection.reference,sku:'TEST-BLACK',name:'Test & safe external name',ean:'0000000000000',ordered:150,standardCartonUnits:40,standardCartonSize:'32 x 30 x 34 cm'}]
+   const lines=[{...selection,reference:profile==='Bigben' ? codes.get('pb-a-black') : selection.reference,sku:'TEST-BLACK',name:'Test & safe external name',ean:'0000000000000',ordered:150,standardCartonUnits:40,standardCartonSize:'32 x 30 x 34 cm'}]
    const zip=await JSZip.loadAsync(await generateShipmentZip({profile,po,date:'2026-12-08',lines}),{checkCRC32:true})
    const names=Object.keys(zip.files).filter(x=>!zip.files[x].dir)
    assert.equal(names.length,3);assert.ok(names.every(x=>x.endsWith('.xlsx')||x.endsWith('.docx')))

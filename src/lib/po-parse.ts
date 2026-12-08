@@ -107,7 +107,12 @@ function parseBigben(lines: RawLine[]): Raw {
       }
       o.lines.push(cur); continue
     }
-    if (cur && codeX != null && L.items[0].x > codeX + 20 && !/^(Commentaire|\*|Fax|Mode de)/i.test(t)) cur.raw_desc += ' ' + t   // 描述折行(如 "USB C Bk")
+    if (cur && codeX != null && L.items[0].x > codeX + 20) {
+      // Bigben prints EAN on a separate description-column line below the SKU.
+      // Keep it separate so e.g. P76-P1 maps to the exact variant, not a colour guess.
+      if ((m = /^EAN\s*:\s*(\d{8}|\d{12,14})$/i.exec(t))) { cur.ean = m[1]; continue }
+      if (!/^(Commentaire|\*|Fax|Mode de)/i.test(t)) cur.raw_desc += ' ' + t
+    }
   }
   o.totals.ecotax_lines = r2(eco)
   return o
