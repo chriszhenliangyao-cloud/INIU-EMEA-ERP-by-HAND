@@ -6,7 +6,7 @@ import { createClient } from '@/lib/supabase/client'
 import { fmtNum } from '@/lib/utils'
 import { fmtMoney, stageOf, toEUR, convertMoney, type Batch, type OpsRow, type Stage } from '../../po/_ops'
 import { PoDocsModal } from './po-docs-modal'
-import { officeProfile, validatedPicks, type PackingGroup, type ShipmentPick } from '@/lib/shipping-docs/selection'
+import { officeProfile, suggestedCartons, validatedPicks, type PackingGroup, type ShipmentPick, type SavedShipmentRef, type ShipmentSelection } from '@/lib/shipping-docs/selection'
 import { ImportPoModal, type SkuAlias } from './import-po-modal'
 import { buildXlsx, downloadXlsx, type XlsxCell, type XlsxMerge, type XlsxStyle } from '@/lib/xlsx'
 
@@ -61,6 +61,9 @@ export function PoShipmentView({ rows, batches, docCounts, plnToEur, skus, skuAl
 
   const [latestShipmentDocs, setLatestShipmentDocs] = useState<{url: string; filename: string} | null>(null)
   const bulkSubmitting = useRef(false)
+  const docsSubmitting = useRef(false)
+  const [savedDocBatches, setSavedDocBatches] = useState<SavedShipmentRef[] | null>(null)
+  const [docHistoryPo, setDocHistoryPo] = useState<string | null>(null)
   useEffect(() => () => { if (latestShipmentDocs) URL.revokeObjectURL(latestShipmentDocs.url) }, [latestShipmentDocs])
   const [active, setActive] = useState<Stage>('toship')
   const [busy, setBusy] = useState<string | null>(null)     // 'line:12' / 'grp:PO123'
@@ -272,62 +275,63 @@ export function PoShipmentView({ rows, batches, docCounts, plnToEur, skus, skuAl
     if (!Number.isFinite(n) || n <= 0 || n >= l.qty) { alert(`请输入 1 到 ${l.qty - 1} 之间的数量（整单发完请用 Mark shipped）。`); return }
     addBatches([{ po_id: l.id, qty: n, ship_date: dateOf(key) }], key)
   }
-  // 「选择发货」弹窗提交：一次性对所选 SKU 各按指定数量建批次（各行独立结算 → 发满归 Shipped、未满归 Partial）
-  const submitBulkShip = async (picks: ShipmentPick[], ship_date: string, key: string) => {
-    if (bulkSubmitting.current || !bulkShipGrp) return
+  // 发货和生成文件是两个独立动作。发货只写所选 SKU、数量和日期。
+  const submitBulkShip = async (picks: ShipmentSelection[], ship_date: string, key: string) => {
+    if (bulkSubmitting.current || docsSubmitting.current || !bulkShipGrp || savedDocBatches) return
     const b = picks.map(({po_id, qty}) => ({ po_id, qty, ship_date }))
-    if (!b.length) { alert('请至少选择一个 SKU 并填写发货数量。'); return }
+    if (!b.length) return
     bulkSubmitting.current = true
     setBusy(key)
-    let phase: 'generation' | 'saving' | 'saved' = 'generation'
     try {
-      let download: { blob: Blob; filename: string } | null = null
-      if (officeProfile(bulkShipGrp.ka_name)) {
-        const response = await fetch('/api/shipping-docs', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ date: ship_date, picks }),
-        })
-        const type = response.headers.get('content-type') || ''
-        if (!response.ok || !type.includes('application/zip')) {
-          const info = await response.json().catch(() => ({}))
-          throw new Error(typeof info.error === 'string' ? info.error : '无法生成发货资料，请重新登录后重试。')
-        }
-        const blob = await response.blob()
-        if (!blob.size) throw new Error('生成的资料包为空。')
-        const filename = response.headers.get('content-disposition')?.match(/filename="([a-zA-Z0-9_.-]+)"/)?.[1] || 'Shipment-Documents.zip'
-        download = { blob, filename }
-      }
-      phase = 'saving'
-      const { error } = await supabase.from('po_shipment').insert(b)
+      const { data, error } = await supabase.from('po_shipment').insert(b).select('id,po_id,qty,ship_date')
       if (error) {
         if (!error.code) throw error
-        alert('发货未保存，资料未下载：' + error.message); return
+        alert('发货未保存：' + error.message); return
       }
-      phase = 'saved'
+      const saved = (data || []) as SavedShipmentRef[]
       setLedgerWeek(isoWeekKey(ship_date))
-      setBulkShipGrp(null)
-      router.refresh()
-      if (download) {
-        const url = URL.createObjectURL(download.blob)
-        setLatestShipmentDocs({ url, filename: download.filename })
-        const anchor = document.createElement('a')
-        anchor.href = url; anchor.download = download.filename
-        document.body.appendChild(anchor); anchor.click(); anchor.remove()
-      }
-    } catch (cause) {
-      if (phase === 'saving') {
-        setBulkShipGrp(null); router.refresh()
-        alert('没有收到发货保存回执。请先刷新核对已发数量，不要重复确认。')
-      } else if (phase === 'saved') {
-        alert('发货已保存，请勿重复确认。浏览器未能自动下载资料，请尝试页面上的重新下载。')
+      if (officeProfile(bulkShipGrp.ka_name) && saved.length === b.length) {
+        setSavedDocBatches(saved)
       } else {
-        alert((cause instanceof Error ? cause.message : '生成资料失败。') + ' 未提交发货。')
+        setBulkShipGrp(null)
+        if (officeProfile(bulkShipGrp.ka_name)) alert('发货已保存。可从 PO 附件入口选择已发批次补出资料。')
       }
+      router.refresh()
+    } catch {
+      setBulkShipGrp(null); router.refresh()
+      alert('没有收到发货保存回执。请先刷新核对已发数量，不要重复确认。')
     } finally {
       bulkSubmitting.current = false
       setBusy(null)
     }
   }
+  const generateBulkDocs = async (picks: ShipmentPick[], date: string, key: string) => {
+    if (docsSubmitting.current || bulkSubmitting.current) return
+    docsSubmitting.current = true
+    setBusy('docs:'+key)
+    try {
+      const response = await fetch('/api/shipping-docs', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date, picks }),
+      })
+      if (!response.ok || !(response.headers.get('content-type') || '').includes('application/zip')) {
+        const info = await response.json().catch(() => ({}))
+        throw new Error(typeof info.error === 'string' ? info.error : '无法生成发货资料，请重新登录后重试。')
+      }
+      const blob = await response.blob()
+      if (!blob.size) throw new Error('生成的资料包为空。')
+      const filename = response.headers.get('content-disposition')?.match(/filename="([a-zA-Z0-9_.-]+)"/)?.[1] || 'Shipment-Documents.zip'
+      const url = URL.createObjectURL(blob)
+      setLatestShipmentDocs({url,filename})
+      const anchor = document.createElement('a')
+      anchor.href=url; anchor.download=filename
+      document.body.appendChild(anchor); anchor.click(); anchor.remove()
+    } finally {
+      docsSubmitting.current=false
+      setBusy(null)
+    }
+  }
+  const closeBulkShip = () => { setBulkShipGrp(null); setSavedDocBatches(null) }
   // 发完全部剩余量 → 该行结清，自动归 Shipped
   const shipRemaining = (l: OpsRow, key: string) => {
     const remaining = l.qty - (l.delivered_qty ?? 0)
@@ -478,8 +482,8 @@ export function PoShipmentView({ rows, batches, docCounts, plnToEur, skus, skuAl
         <a className="text-blue-700 underline" href={latestShipmentDocs.url} download={latestShipmentDocs.filename}>重新下载 Word / Excel</a>
         <button aria-label="关闭" onClick={() => setLatestShipmentDocs(null)}>×</button>
       </div>}
-      {bulkShipGrp && <BulkShipModal grp={bulkShipGrp} today={today} busy={busy}
-        onClose={() => setBulkShipGrp(null)} onSubmit={submitBulkShip} />}
+      {bulkShipGrp && <BulkShipModal key={bulkShipGrp.key} grp={bulkShipGrp} today={today} busy={busy} saved={savedDocBatches}
+        onClose={closeBulkShip} onSubmit={submitBulkShip} onGenerate={generateBulkDocs} />}
 
       {addOpen && <AddPoModal today={today} skus={skus} countries={countries} kas={kas} fdPrice={fdPrice} onClose={() => setAddOpen(false)}
         onDone={() => { setAddOpen(false); router.refresh() }} supabase={supabase} />}
@@ -489,7 +493,11 @@ export function PoShipmentView({ rows, batches, docCounts, plnToEur, skus, skuAl
         onEdit={(g) => { setExportOpen(false); setLtGroups(g) }} />}
       {ltGroups && <LeadtimeEditorModal groups={ltGroups} batchesByPo={batchesByPo} today={today} supabase={supabase} onClose={() => setLtGroups(null)} />}
       {poDetailsOpen && <PoDetailsExportModal rows={rows} today={today} onClose={() => setPoDetailsOpen(false)} />}
-      {docsPo && <PoDocsModal poNumber={docsPo} onClose={() => setDocsPo(null)} onChanged={() => router.refresh()} />}
+      {docsPo && <PoDocsModal poNumber={docsPo} onClose={() => setDocsPo(null)} onChanged={() => router.refresh()}
+        onGenerateSaved={rows.some(r=>r.po_number===docsPo && !!officeProfile(r.ka_name) && (batchesByPo.get(r.id)||[]).some(b=>b.ship_date&&b.qty>0))
+          ? () => { setDocHistoryPo(docsPo); setDocsPo(null) } : undefined} />}
+      {docHistoryPo && <SavedShipmentPicker poNumber={docHistoryPo} rows={rows} batchesByPo={batchesByPo} onClose={()=>setDocHistoryPo(null)}
+        onPick={(grp,saved)=>{setDocHistoryPo(null);setSavedDocBatches(saved);setBulkShipGrp(grp)}} />}
     </div>
   )
 }
@@ -1968,17 +1976,57 @@ function LossModal({ grp, pre, today, busy, batchesByPo, excByLine, onClose, onS
   )
 }
 
-function BulkShipModal({ grp, today, busy, onClose, onSubmit }: {
+function SavedShipmentPicker({poNumber,rows,batchesByPo,onClose,onPick}: {
+  poNumber:string; rows:OpsRow[]; batchesByPo:Map<number,Batch[]>; onClose:()=>void
+  onPick:(grp:Grp,saved:SavedShipmentRef[])=>void
+}) {
+  const candidates=groupByPo(rows.filter(l=>l.po_number===poNumber && !!officeProfile(l.ka_name)))
+    .flatMap(grp=>grp.lines.flatMap(line=>(batchesByPo.get(line.id)||[]).flatMap(batch=>
+      batch.ship_date&&batch.qty>0 ? [{grp,line,batch:{...batch,ship_date:batch.ship_date}}] : [])))
+    .sort((a,b)=>b.batch.ship_date.localeCompare(a.batch.ship_date) || b.batch.id-a.batch.id)
+  const [ids,setIds]=useState<number[]>([])
+  const selected=candidates.filter(x=>ids.includes(x.batch.id))
+  const first=selected[0]
+  const valid=(x:typeof candidates[number])=>!first ||
+    (x.grp.key===first.grp.key && x.batch.ship_date===first.batch.ship_date && !selected.some(y=>y.line.id===x.line.id&&y.batch.id!==x.batch.id))
+  const next=()=>{
+    if(!first||selected.some(x=>!valid(x)))return
+    onPick({...first.grp,key:'docs:'+first.grp.key,lines:selected.map(x=>x.line),qty:selected.reduce((n,x)=>n+x.batch.qty,0)},selected.map(x=>x.batch))
+  }
+  return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={onClose}>
+    <section className="w-full max-w-xl rounded-xl bg-white p-5 shadow" onClick={e=>e.stopPropagation()}>
+      <h2 className="text-lg font-semibold">选择已发批次 · {poNumber}</h2>
+      <p className="mt-1 text-xs text-gray-500">只补出资料，不会重新发货。可以选同一天同一张 PO 的多个 SKU；同一 SKU 不混合不同批次。</p>
+      <div className="mt-3 max-h-72 space-y-1 overflow-auto">
+        {candidates.map(x=><label key={x.batch.id} className="flex items-center gap-2 border-b py-2 text-sm">
+          <input type="checkbox" checked={ids.includes(x.batch.id)} disabled={!valid(x)}
+            onChange={e=>setIds(previous=>e.target.checked?[...previous,x.batch.id]:previous.filter(id=>id!==x.batch.id))} />
+          {x.batch.ship_date} · {x.line.sku_code} · {fmtNum(x.batch.qty)} 件 · #{x.batch.id}
+        </label>)}
+        {!candidates.length && <p className="text-sm text-gray-500">没有可补出资料的已发批次。</p>}
+      </div>
+      <div className="mt-4 flex justify-end gap-2"><button className="btn b-grey" onClick={onClose}>关闭</button><button className="btn b-blue" disabled={!first} onClick={next}>填写资料</button></div>
+    </section>
+  </div>
+}
+
+function BulkShipModal({ grp, today, busy, saved, onClose, onSubmit, onGenerate }: {
   grp: Grp; today: string; busy: string | null
   onClose: () => void
-  onSubmit: (picks: ShipmentPick[], ship_date: string, key: string) => void
+  saved: SavedShipmentRef[] | null
+  onSubmit: (picks: ShipmentSelection[], ship_date: string, key: string) => void
+  onGenerate: (picks: ShipmentPick[], ship_date: string, key: string) => Promise<void>
 }) {
   const gk = `grp:${grp.key}`
+  const shipping = busy===gk, generating=busy==='docs:'+gk
+  const locked=shipping||generating
+  const savedByLine=new Map(saved?.map(b=>[b.po_id,b]))
   const rem = (l: OpsRow) => l.qty - (l.delivered_qty ?? 0)
-  const [date, setDate] = useState(today)
+  const [date, setDate] = useState(saved?.[0]?.ship_date || today)
+  const shipDate=saved?.[0]?.ship_date || date
   const profile = officeProfile(grp.ka_name)
   const [docs, setDocs] = useState<Record<number, {description: string; reference: string; units: string; cartons: string; kg: string; tailUnits: string; tailKg: string}>>(
-    () => Object.fromEntries(grp.lines.map(l => [l.id, {description:'', reference:'', units:l.units_per_carton?.toString()||'', cartons:'', kg:l.carton_gross_kg?.toString()||'', tailUnits:'', tailKg:''}]))
+    () => Object.fromEntries(grp.lines.map(l => [l.id, {description:l.sku_name || '', reference:'', units:l.box_qty?.toString()||'', cartons:'', kg:l.carton_gross_kg?.toString()||'', tailUnits:'', tailKg:''}]))
   )
   const [docError, setDocError] = useState('')
   // 每行：是否勾选 + 本次发货数量（默认全选、发满剩余量）
@@ -1991,45 +2039,59 @@ function BulkShipModal({ grp, today, busy, onClose, onSubmit }: {
   const toggleAll = (on: boolean) => setPick(Object.fromEntries(grp.lines.map(l => [l.id, { on: on && rem(l) > 0, qty: pick[l.id]?.qty ?? Math.max(rem(l), 0) }])))
   const fillAll = () => setPick(Object.fromEntries(grp.lines.map(l => [l.id, { on: rem(l) > 0, qty: Math.max(rem(l), 0) }])))
 
-  const selected = grp.lines.filter(l => pick[l.id]?.on && (pick[l.id]?.qty ?? 0) > 0)
-  const totalUnits = selected.reduce((s, l) => s + Math.min(pick[l.id].qty, rem(l)), 0)
-  const partialCount = selected.filter(l => pick[l.id].qty < rem(l)).length
+  const visibleLines = saved ? grp.lines.filter(l => savedByLine.has(l.id)) : grp.lines
+  const selected = visibleLines.filter(l => saved || (pick[l.id]?.on && (pick[l.id]?.qty ?? 0) > 0))
+  const qtyFor = (l: OpsRow) => saved ? Number(savedByLine.get(l.id)?.qty ?? 0) : Math.min(Math.floor(pick[l.id]?.qty || 0), rem(l))
+  const totalUnits = selected.reduce((s, l) => s + qtyFor(l), 0)
+  const partialCount = saved ? 0 : selected.filter(l => pick[l.id].qty < rem(l)).length
 
-  const submit = () => {
-    if (!date || busy === gk) return
+  const ship = () => {
+    if (!date || locked || saved) return
+    const picks=selected.map(l=>({po_id:l.id,qty:qtyFor(l)})).filter(p=>p.qty>0)
+    if(picks.length)onSubmit(picks,date,gk)
+  }
+  const generate = async () => {
+    if (!shipDate || locked || !profile) return
     setDocError('')
     try {
       const picks = selected.map(l => {
-        const q = Math.min(Math.floor(pick[l.id].qty), rem(l))
+        const q = qtyFor(l)
         const f = docs[l.id]
         const packing: PackingGroup[] = []
-        if (f.cartons && f.cartons !== '0') packing.push({units:Number(f.units), cartons:Number(f.cartons), grossKg:Number(f.kg)})
-        if (f.tailUnits || f.tailKg) packing.push({units:Number(f.tailUnits), cartons:1, grossKg:Number(f.tailKg)})
+        const plan = suggestedCartons(q, Number(f.units), f.cartons.trim() ? Number(f.cartons) : undefined)
+        const tail = f.tailUnits.trim() ? Number(f.tailUnits) : (plan.tail ?? 0)
+        if (profile && (!Number.isSafeInteger(plan.full) || plan.full < 0 || !Number.isSafeInteger(tail) || tail < 0))
+          throw new Error(l.sku_code + '：实际整箱数和尾箱件数必须为非负整数。')
+        if (plan.full > 0) packing.push({units:Number(f.units), cartons:plan.full, grossKg:Number(f.kg)})
+        if (tail > 0) {
+          if (profile && (!Number.isFinite(Number(f.tailKg)) || Number(f.tailKg) <= 0))
+            throw new Error(l.sku_code + '：有尾箱，请输入尾箱实测毛重。')
+          packing.push({units:tail, cartons:1, grossKg:Number(f.tailKg)})
+        }
         if (profile && !f.description.trim()) throw new Error(l.sku_code + '：请填写原 PO 商品描述。')
         if ((profile==='Bigben' && !/^\d{6,12}$/.test(f.reference.trim())) || (profile==='ICP' && !f.reference.trim()))
           throw new Error(l.sku_code + '：请填写已核对的客户参考字段。')
         if(profile && packing.reduce((n,g)=>n+g.units*g.cartons,0)!==q) throw new Error(l.sku_code + '：实际装箱总件数与发货量不一致。')
-        return { po_id:l.id, qty:q, poDescription:f.description, reference:f.reference, packing }
+        return { po_id:l.id, qty:q, poDescription:f.description, reference:f.reference, packing, shipment_id:savedByLine.get(l.id)?.id }
       }).filter(p => p.qty > 0)
       if (!picks.length) throw new Error('请至少勾选一个 SKU 并填写发货数量。')
-      if (profile) validatedPicks(picks)
-      onSubmit(picks,date,gk)
+      await onGenerate(validatedPicks(picks),shipDate,gk)
     } catch (e) { setDocError(e instanceof Error ? e.message : '发货资料核对失败。') }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={busy===gk ? undefined : onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" onClick={locked ? undefined : onClose}>
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-[860px] p-5 max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-1">
-          <div className="text-lg font-semibold text-gray-900">◑ 选择发货 · <span className="font-mono text-base">{grp.po_number ?? '（无 PO #）'}</span></div>
-          <button disabled={busy===gk} onClick={onClose} className="text-gray-400 hover:text-gray-600 text-xl leading-none">×</button>
+          <div className="text-lg font-semibold text-gray-900">{saved ? "补出发货资料" : "◑ 选择发货"} · <span className="font-mono text-base">{grp.po_number ?? '（无 PO #）'}</span></div>
+          <button disabled={locked} onClick={onClose} className="text-gray-400 hover:text-gray-600 text-xl leading-none">×</button>
         </div>
-        <div className="text-xs text-gray-400 mb-3">{grp.country_flag} {grp.country_code} · {grp.ka_name ?? '-'} · 勾选要发的 SKU 并填数量（可只发一部分）。发满剩余量的行归 <span className="text-emerald-600">Shipped</span>，未发满的进 <span className="text-sky-600">Partial</span> 继续跟。</div>
+        <div className="text-xs text-gray-400 mb-3">{grp.country_flag} {grp.country_code} · {grp.ka_name ?? '-'} · {saved ? "此批次已保存。可以补录尾箱资料后生成文件，不会重新发货。" : "确认发货只保存本次 SKU 和数量；如资料未齐，可稍后补出。"}</div>
 
-        <div className="flex items-center gap-3 mb-2 text-xs">
-          <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={allOn} onChange={e => toggleAll(e.target.checked)} /> 全选</label>
-          <button onClick={fillAll} className="text-blue-600 hover:underline">全部发满剩余量</button>
-        </div>
+        {!saved && <div className="flex items-center gap-3 mb-2 text-xs">
+          <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={allOn} disabled={locked} onChange={e => toggleAll(e.target.checked)} /> 全选</label>
+          <button disabled={locked} onClick={fillAll} className="text-blue-600 hover:underline">全部发满剩余量</button>
+        </div>}
 
         <div className="flex-1 overflow-y-auto border border-gray-200 rounded-xl">
           <table className="w-full text-[12.5px]">
@@ -2044,17 +2106,17 @@ function BulkShipModal({ grp, today, busy, onClose, onSubmit }: {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {grp.lines.map(l => {
-                const r = rem(l); const p = pick[l.id]; const done = r <= 0
+              {visibleLines.map(l => {
+                const r = rem(l); const p = pick[l.id]; const done = !saved && r <= 0
                 return (
                   <tr key={l.id} className={p?.on ? 'bg-sky-50/40' : done ? 'opacity-40' : ''}>
-                    <td className="py-1.5 px-3"><input type="checkbox" checked={!!p?.on} disabled={done} onChange={e => setLine(l.id, { on: e.target.checked })} /></td>
+                    <td className="py-1.5 px-3"><input type="checkbox" checked={!!saved || !!p?.on} disabled={!!saved || locked || done} onChange={e => setLine(l.id, { on: e.target.checked })} /></td>
                     <td className="py-1.5 px-2 font-mono text-[11px] text-gray-700 whitespace-nowrap">{l.sku_code}</td>
                     <td className="py-1.5 px-2 text-gray-600">{l.sku_name || '-'}</td>
                     <td className="py-1.5 px-2 text-right tabular-nums text-gray-500">{fmtNum(l.qty)}</td>
-                    <td className="py-1.5 px-2 text-right tabular-nums font-medium">{done ? <span className="text-emerald-600 text-[11px]">已发完</span> : fmtNum(r)}</td>
+                    <td className="py-1.5 px-2 text-right tabular-nums font-medium">{saved ? '–' : done ? <span className="text-emerald-600 text-[11px]">已发完</span> : fmtNum(r)}</td>
                     <td className="py-1.5 px-2 text-right">
-                      <input type="number" min={0} max={r} disabled={done || !p?.on} value={p?.qty ?? 0}
+                      <input type="number" min={0} max={saved ? qtyFor(l) : r} disabled={!!saved || locked || done || !p?.on} value={saved ? qtyFor(l) : p?.qty ?? 0}
                         onChange={e => setLine(l.id, { qty: Math.max(0, Math.min(Math.floor(Number(e.target.value) || 0), r)) })}
                         className="w-20 text-right border border-gray-300 rounded-md px-2 py-1 text-[12px] disabled:bg-gray-50 disabled:text-gray-300" />
                     </td>
@@ -2066,29 +2128,43 @@ function BulkShipModal({ grp, today, busy, onClose, onSubmit }: {
         </div>
 
         {profile ? <div className="mt-3 max-h-[37vh] overflow-y-auto rounded-xl border p-3">
-          <p className="text-xs text-gray-600">确认发货会为勾选的 SKU 生成 Word 箱唛、Excel 箱单和送货单。请核对实际装箱，尾箱单独填写。</p>
-          {selected.map(l => <fieldset key={l.id} disabled={busy===gk} className="mt-2 grid grid-cols-2 gap-2 border-t pt-2 text-xs sm:grid-cols-4">
+          <p className="text-xs text-gray-600">仅点击「生成发货资料」时才检查下面的资料。已从 SKU Master Data 带入标准箱规，并按本次发货数量计算建议箱数。与实际装箱不符时可修改，尾箱实重需补填。</p>
+          {selected.map(l => {
+            const f = docs[l.id]
+            const q = qtyFor(l)
+            const plan = suggestedCartons(q, Number(f.units), f.cartons.trim() ? Number(f.cartons) : undefined)
+            const inferred = { cartons: Number(f.units)>0 ? String(plan.full) : '', tailUnits: plan.tail==null ? '' : String(plan.tail) }
+            const specs = [
+              l.ean ? 'EAN '+l.ean : null,
+              l.carton_dim_cm ? '箱尺寸 '+l.carton_dim_cm : null,
+              l.cartons_per_pallet ? l.cartons_per_pallet+' 箱/托' : null,
+              l.pallet_gross_kg ? '标准托重 '+l.pallet_gross_kg+' kg' : null,
+              l.colorbox_dim_cm ? '彩盒 '+l.colorbox_dim_cm : null,
+            ].filter(Boolean)
+            return <fieldset key={l.id} disabled={locked} className="mt-2 grid grid-cols-2 gap-2 border-t pt-2 text-xs sm:grid-cols-4">
             <legend className="font-mono font-semibold">{l.sku_code}</legend>
+            {specs.length>0 && <p className="col-span-full text-gray-500">{specs.join(' · ')}</p>}
             {([
-              ['description','原 PO 商品描述'], ...(profile==='Bigben' ? [['reference','HS Code']] : profile==='ICP' ? [['reference','ICP 客户货号']] : []),
-              ['units','整箱件数'], ['cartons','实际整箱数'], ['kg','每整箱毛重 (kg)'], ['tailUnits','尾箱件数（如有）'], ['tailKg','尾箱实重 (kg)']
+              ['description','送货单商品描述（与 PO 不同时可改）'], ...(profile==='Bigben' ? [['reference','HS Code']] : profile==='ICP' ? [['reference','ICP 客户货号']] : []),
+              ['units','整箱件数'], ['cartons','整箱数（可改）'], ['kg','每整箱毛重 (kg)'], ['tailUnits','尾箱件数（如有）'], ['tailKg','尾箱实重 (kg)']
             ] as [keyof typeof docs[number], string][]).map(([field,label]) =>
               <label key={field} className={field==='description' ? 'col-span-2' : ''}>{label}
-                <input value={docs[l.id][field]} onChange={e=>setDocs(prev=>({...prev,[l.id]:{...prev[l.id],[field]:e.target.value}}))}
+                <input value={f[field]} placeholder={field==='cartons'||field==='tailUnits' ? inferred[field] : undefined} onChange={e=>setDocs(prev=>({...prev,[l.id]:{...prev[l.id],[field]:e.target.value}}))}
                   inputMode={field==='description' || field==='reference' ? 'text' : 'decimal'} className="mt-0.5 w-full rounded border px-2 py-1" />
               </label>)}
-          </fieldset>)}
+          </fieldset>})}
           {docError && <p role="alert" className="mt-2 text-xs text-red-700">{docError}</p>}
         </div> : <p className="mt-2 text-xs text-amber-800">该客户尚无经验证的自动出单模板，确认将仅按原流程发货。</p>}
 
         <div className="flex items-center justify-between gap-3 mt-3 flex-wrap">
           <div className="flex items-center gap-2 text-sm">
             <span className="text-gray-500">发货日</span>
-            <input type="date" value={date} max={today} onChange={e => setDate(e.target.value)} className="border border-gray-300 rounded-md px-2 py-1 text-[13px]" />
+            <input type="date" value={shipDate} disabled={!!saved || locked} max={today} onChange={e => setDate(e.target.value)} className="border border-gray-300 rounded-md px-2 py-1 text-[13px]" />
           </div>
           <div className="flex items-center gap-3">
             <span className="text-xs text-gray-500 tabular-nums">已选 <b className="text-gray-800">{selected.length}</b> SKU · <b className="text-gray-800">{fmtNum(totalUnits)}</b> 件{partialCount > 0 && <> · <span className="text-sky-600">{partialCount} 行部分发</span></>}</span>
-            <button onClick={submit} disabled={busy === gk || !selected.length} className="btn b-green px-4 py-2 text-[13px]">{busy === gk ? '发货中…' : `🚚 确认发货 (${selected.length})`}</button>
+            {profile && <button onClick={generate} disabled={locked || !selected.length} className="btn b-blue px-4 py-2 text-[13px]">{generating?'生成中…':'生成发货资料'}</button>}
+            {!saved && <button onClick={ship} disabled={locked || !selected.length} className="btn b-green px-4 py-2 text-[13px]">{shipping ? '发货中…' : `🚚 确认发货 (${selected.length})`}</button>}
           </div>
         </div>
       </div>

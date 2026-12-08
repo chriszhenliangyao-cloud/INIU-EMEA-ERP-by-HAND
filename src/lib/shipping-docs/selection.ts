@@ -8,16 +8,40 @@ export function officeProfile(name: string | null | undefined): OfficeProfile | 
     default: return null
   }
 }
+// The master carton capacity is a default. The shipment confirmation still
+// allows overrides for actual filling and never estimates a tail carton weight.
+export function suggestedCartons(qty: number, unitsPerCarton: number, fullOverride?: number) {
+  const validQty = Number.isSafeInteger(qty) && qty > 0 ? qty : 0
+  const validUnits = Number.isSafeInteger(unitsPerCarton) && unitsPerCarton > 0 ? unitsPerCarton : 0
+  const inferred = validUnits ? Math.floor(validQty / validUnits) : 0
+  const full = fullOverride ?? inferred
+  return { full, tail: validUnits ? Math.max(0,validQty-full*validUnits) : null }
+}
 export type PackingGroup = { units: number; cartons: number; grossKg: number }
-export type ShipmentPick = { po_id: number; qty: number; poDescription: string; packing: PackingGroup[]; reference?: string }
-export type ShipmentDocLine = ShipmentPick & { sku: string; ean: string; name: string; ordered: number }
+
+export type ShipmentSelection = { po_id: number; qty: number }
+export type SavedShipmentRef = ShipmentSelection & { id: number; ship_date: string }
+export type ShipmentPick = ShipmentSelection & { shipment_id?: number; poDescription: string; packing: PackingGroup[]; reference?: string }
+export function matchesSavedShipments(picks: ShipmentPick[], saved: SavedShipmentRef[], date: string) {
+  const byId = new Map(saved.map(s => [s.id,s]))
+  return saved.length===picks.length && picks.every(p => {
+    const b = p.shipment_id===undefined ? undefined : byId.get(p.shipment_id)
+    return !!b && b.po_id===p.po_id && Number(b.qty)===p.qty && b.ship_date===date
+  })
+}
+export type ShipmentDocLine = ShipmentPick & { sku: string; ean: string; name: string; ordered: number; standardCartonUnits?: number | null; standardCartonSize?: string | null }
 export function validatedPicks(raw: unknown): ShipmentPick[] {
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > 40) throw new Error('请选择 1 到 40 行 SKU。')
-  const ids = new Set<number>(); let cartonTotal = 0
+  const ids = new Set<number>(); const shipmentIds = new Set<number>(); let cartonTotal = 0
+  const historical = raw.some(r => r?.shipment_id !== undefined)
   const pos = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
   return raw.map(row => {
     if (!row || !pos(row.po_id) || ids.has(row.po_id) || !pos(row.qty)) throw new Error('有无效或重复的发货行。')
     ids.add(row.po_id)
+    if (historical) {
+      if (!pos(row.shipment_id) || shipmentIds.has(row.shipment_id)) throw new Error('已发批次不能重复，也不能和待发数量混用。')
+      shipmentIds.add(row.shipment_id)
+    }
     if (typeof row.poDescription !== 'string' || !row.poDescription.trim() || row.poDescription.length > 500)
       throw new Error('请从原 PO 确认所选 SKU 的送货单描述。')
     if (!Array.isArray(row.packing) || row.packing.length < 1 || row.packing.length > 2) throw new Error('请填写实际装箱信息。')
@@ -32,7 +56,7 @@ export function validatedPicks(raw: unknown): ShipmentPick[] {
     if (cartonTotal > 300) throw new Error('单次最多生成 300 张箱唛，请拆分发货批次。')
     const reference = typeof row.reference === 'string' ? row.reference.trim() : ''
     if (reference.length > 80) throw new Error('客户参考号过长。')
-    return { po_id: row.po_id, qty: row.qty, poDescription: row.poDescription.trim(), reference, packing }
+    return { po_id: row.po_id, qty: row.qty, ...(historical ? {shipment_id:row.shipment_id} : {}), poDescription: row.poDescription.trim(), reference, packing }
   })
 }
 

@@ -78,7 +78,7 @@ export async function generateShipmentZip(job: Job): Promise<Buffer> {
   const packing=lines.flatMap(l=>l.packing.map(g=>({l,...g})))
   setRows(p,c.pl,c.plEnd,packing.map(({l,units,cartons,grossKg},i)=>{
     const r=c.pl+i, sent=units*cartons, kg=Math.round(grossKg*cartons*1000)/1000
-    if(profile==='ICP')return [po,'',l.sku,l.ean,l.reference||'',l.name,units,cartons,formula('H','I',r,sent),grossKg,'',formula('K','I',r,kg)]
+    if(profile==='ICP')return [po,'',l.sku,l.ean,l.reference||'',l.name,units,cartons,formula('H','I',r,sent),grossKg,units===l.standardCartonUnits ? l.standardCartonSize||null : null,formula('K','I',r,kg)]
     if(profile==='LINKU')return [po,'',l.sku,l.ean,l.name,units,grossKg,cartons,formula('G','I',r,sent),formula('H','I',r,kg)]
     return [po,'',l.sku,l.name,units,grossKg,cartons,formula('F','H',r,sent),formula('G','H',r,kg)]
   }))

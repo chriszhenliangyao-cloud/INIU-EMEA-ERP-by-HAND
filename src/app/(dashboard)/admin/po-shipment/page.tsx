@@ -44,7 +44,7 @@ export default async function AdminPoShipmentPage() {
   const [{ data: pos, error }, { data: shipList }, { data: docList }, { data: skuList }, { data: countryList }, { data: kaList }, { data: freightList }] = await Promise.all([
     supabase.from('channel_po').select(`
       id, po_number, po_date, qty_ordered, ship_date, delivery_date, notes, fd_buying_price, turnover, currency, po_status, delivered_qty,
-      sku:sku_id ( code, name, ean, units_per_carton, carton_gross_kg ),
+      sku:sku_id ( code, name, ean, box_qty, carton_gross_kg, carton_dim_cm, cartons_per_pallet, pallet_gross_kg, colorbox_dim_cm ),
       country:country_id ( code, name_en, flag_emoji ),
       ka:ka_id ( name )
     `).order('po_date', { ascending: false }),
@@ -100,8 +100,12 @@ export default async function AdminPoShipmentPage() {
     sku_code: r.sku?.code ?? '',
     sku_name: r.sku?.name ?? '',
     ean: r.sku?.ean ?? null,
-    units_per_carton: r.sku?.units_per_carton ?? null,
+    box_qty: r.sku?.box_qty ?? null,
     carton_gross_kg: r.sku?.carton_gross_kg ?? null,
+    carton_dim_cm: r.sku?.carton_dim_cm ?? null,
+    cartons_per_pallet: r.sku?.cartons_per_pallet ?? null,
+    pallet_gross_kg: r.sku?.pallet_gross_kg ?? null,
+    colorbox_dim_cm: r.sku?.colorbox_dim_cm ?? null,
     country_code: r.country?.code ?? '',
     country_flag: r.country?.flag_emoji ?? '',
     ka_name: r.ka?.name ?? null,

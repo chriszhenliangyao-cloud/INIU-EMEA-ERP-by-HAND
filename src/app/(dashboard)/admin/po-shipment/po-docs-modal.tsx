@@ -32,7 +32,7 @@ const fileIcon = (mime: string | null, name: string) => {
   return '📎'
 }
 
-export function PoDocsModal({ poNumber, onClose, onChanged }: { poNumber: string; onClose: () => void; onChanged?: () => void }) {
+export function PoDocsModal({ poNumber, onClose, onChanged, onGenerateSaved }: { poNumber: string; onClose: () => void; onChanged?: () => void; onGenerateSaved?: () => void }) {
   const supabase = useRef(createClient()).current
   const [docs, setDocs] = useState<Doc[]>([])
   const [loading, setLoading] = useState(true)
@@ -96,6 +96,7 @@ export function PoDocsModal({ poNumber, onClose, onChanged }: { poNumber: string
         </div>
         <div className="text-xs text-gray-400 mb-3">按单据类型归档该 PO 的所有文件。文件私有存储，仅你可见；点文件名新标签打开预览/下载。</div>
 
+        {onGenerateSaved && <button className="btn b-blue mb-3 self-start" onClick={onGenerateSaved}>按已发批次补出资料</button>}
         {err && <div className="text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 mb-3">{err}</div>}
 
         <div className="flex-1 overflow-y-auto -mx-1 px-1 space-y-3">
