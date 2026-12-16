@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>价值链总表</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:13px/1.45 -apple-system,"PingFang SC","Helvetica Neue",sans-serif;color:#1c2330;background:#f4f6f9}
+header{background:#fff;border-bottom:1px solid #dfe4ec;padding:10px 20px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+h1{font-size:17px;margin:0 8px 0 0}.sub{color:#6b7686;font-size:12px}
+table{border-collapse:collapse;width:100%}th,td{padding:6px 8px;border-bottom:1px solid #edf0f5;text-align:right;white-space:nowrap}
+th{background:#f8f9fb;font-size:11px;color:#6b7686;font-weight:600}
+td.l,th.l{text-align:left}tr.g{cursor:pointer}tr.g:hover{background:#f3f6ff}tr.sel{outline:2px solid #1f4fd8;outline-offset:-2px}
+select,input,button,textarea{font:inherit}select{border:1px solid #cfd6e0;border-radius:5px;padding:3px 4px;background:#fff;max-width:150px}
+button,.btn{border:1px solid #cfd6e0;background:#fff;border-radius:6px;padding:5px 10px;cursor:pointer;display:inline-block}button.p,.btn.p{background:#1f4fd8;color:#fff;border-color:#1f4fd8;font-weight:600}button.g{background:#1b7a3d;color:#fff;border-color:#1b7a3d}button.r{background:#c62828;color:#fff;border-color:#c62828}button:disabled{opacity:.45;cursor:default}
+details{font-size:12px}details table td{padding:3px 6px}.empty{padding:40px 20px;color:#6b7686;text-align:center}
+.warn{background:#fff8dc;border:1px solid #e0b93b;border-radius:6px;padding:6px 10px;margin:6px 0;font-size:12px}.warn.bad{background:#fdecec;border-color:#c62828;color:#c62828}.warn.ok{background:#e8f5ec;border-color:#1b7a3d;color:#14532d}
+#vc{padding:12px 20px 30px}
+.nav{display:inline-flex;border:1px solid #cfd6e0;border-radius:7px;overflow:hidden;margin-right:6px}.nav button{border:none;border-radius:0;padding:6px 14px}.nav button.on{background:#1c2330;color:#fff;font-weight:600}
+.vcbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px}.vcbar select{max-width:none;padding:5px 6px}.vcbar input[type=text]{border:1px solid #cfd6e0;border-radius:5px;padding:5px 8px;width:150px}
+.vcard{background:#fff;border:1px solid #dfe4ec;border-radius:8px;margin-bottom:14px;overflow:hidden}.vcard h3{margin:0;padding:9px 14px;font-size:13px;border-bottom:1px solid #edf0f5;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}.vcard h3 span{font-weight:400;color:#6b7686;font-size:12px}
+.vscroll{overflow:auto;max-height:calc(100vh - 150px)}.vt th{position:sticky;top:0;z-index:2;vertical-align:bottom;white-space:normal;min-width:74px;line-height:1.3;color:#1c2330;font-size:12px}.vt th small{display:block;font-weight:400;color:#6b7686;font-size:10.5px;margin-top:2px}
+.vt th.in{background:#fff8dc}.vt th.cal{background:#eef3ff}.vt td.cal{background:#f7f9ff;font-variant-numeric:tabular-nums}.vt td.key{font-weight:700}.vt td:first-child,.vt th:first-child{position:sticky;left:0;z-index:1;background:#fff;border-right:1px solid #edf0f5}.vt th:first-child{z-index:3;background:#f8f9fb}
+.vt input{width:58px;text-align:right;border:1px solid #e6d9a8;background:#fffdf2;border-radius:4px;padding:2px 4px}.vt input.chg{border-color:#1f4fd8;background:#e8eeff;font-weight:600}.vt input.fb{color:#a06a00}.vt th,.vt td{text-align:center}.vt td.l,.vt th.l{text-align:left}.vt input{text-align:center;width:62px}.vt input.miss{border-color:#c62828;background:#fdecec}
+.vt tr.vr{cursor:pointer}.vt tr.vr:hover td{background:#f3f6ff}.vt tr.vr.open td{background:#eef3ff}.vt tr.vd td{background:#fbfcfe;text-align:left;white-space:normal;padding:10px 16px 12px 24px;position:static}
+.steps{display:grid;grid-template-columns:auto auto auto;justify-content:start;gap:3px 18px;font-variant-numeric:tabular-nums;margin-bottom:8px}.steps i{font-style:normal;color:#6b7686}.steps b.r{text-align:right}
+.lg{display:flex;gap:14px;flex-wrap:wrap;padding:7px 14px;font-size:12px;color:#6b7686;border-bottom:1px solid #edf0f5}.lg i{display:inline-block;width:22px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:4px;border:1px solid #e6d9a8;background:#fffdf2}.lg i.b{border-color:#1f4fd8;background:#e8eeff}.lg i.c{background:#f7f9ff;border-color:#c9d4f5}.lg i.m{border-color:#c62828;background:#fdecec}
+.x{color:#c62828;cursor:pointer;border:none;background:none;padding:0 4px}.tag{display:inline-block;border-radius:4px;padding:0 6px;font-size:11px;background:#eef0f4;color:#4a5568;font-weight:400}.tag.w{background:#fff3cd;color:#7a5b00}
+.mpick{padding:8px 14px}.mg{display:flex;gap:12px;padding:5px 0;border-bottom:1px dashed #edf0f5;align-items:flex-start}.mg:last-child{border-bottom:none}.mgl{flex:0 0 120px;color:#6b7686;font-size:12px;padding-top:4px}.mgl small{color:#b0b8c4}.mgc{display:flex;flex-wrap:wrap;gap:5px}
+.chip{padding:3px 9px;border-radius:14px;font-size:12px;font-variant-numeric:tabular-nums}.chip:hover{background:#f3f6ff;border-color:#1f4fd8}.chip.on{background:#1f4fd8;border-color:#1f4fd8;color:#fff;font-weight:600}
+</style></head><body>
+<header><h1>价值链总表</h1><span class="sub">各渠道各型号的 RRP、毛利率，以及每一步怎么算出来的</span><span style="margin-left:auto"></span><span id="syncst" class="sub">数据保存在 ERP 数据库</span></header>
+<div id="vc"></div>
+<script>
+// 本页不含任何业务数据。打开时从 /api/value-chain/state 读取（仅 admin），每次改动把差异发给 /api/value-chain/sync。
+(async()=>{
+const __api=async(u,b)=>{const r=await fetch(u,b?{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify(b)}:{credentials:'same-origin'});const j=await r.json().catch(()=>null);if(!r.ok||!j||j.error)throw new Error((j&&j.error)||('HTTP '+r.status));return j};
+let STATE;try{STATE=await __api('/api/value-chain/state')}catch(e){const d=document.createElement('div');d.style.cssText='padding:40px;color:#c62828';d.textContent='加载失败：'+e.message;document.body.replaceChildren(d);return}
+const MD=STATE.md;
+function parseNum(v){if(typeof v==='number')return v;if(v==null)return NaN;let s=String(v).replace(/[€\s ]/g,'');if(s==='')return NaN;if(s.includes(',')&&s.includes('.')){if(s.lastIndexOf(',')>s.lastIndexOf('.'))s=s.replace(/\./g,'').replace(',','.');else s=s.replace(/,/g,'')}else if(s.includes(','))s=s.replace(',','.');return/^-?\d*\.?\d+$/.test(s)?parseFloat(s):NaN}
+const CHANS=[...Object.keys(MD.marg).sort(),...Object.keys(MD.rrp).sort().map(c=>c+'|')];
+const chanLabel=ch=>{const[cc,r]=ch.split('|');return r?cc+' · '+r:cc+' · 只有 RRP，毛利率手填'};
+let DB=Object.assign({rrpc:{},chanOv:{}},STATE.db);
+// 已保存到数据库的状态快照；每次改动只把差异发给服务器
+const snap=()=>JSON.parse(JSON.stringify({rrpc:DB.rrpc,chanOv:DB.chanOv}));
+let SYNCED=snap(),__q=Promise.resolve(),__pend=0;
+function diffOps(){const ops=[],A=SYNCED,B=snap(),J=JSON.stringify;for(const s of['rrpc','chanOv']){for(const k in B[s])if(J(A[s][k])!==J(B[s][k]))ops.push({s,k,v:B[s][k]});for(const k in A[s])if(!(k in B[s]))ops.push({s,k,v:null})}return ops}
+function __st(t,bad){const e=document.getElementById('syncst');if(e){e.textContent=t;e.style.color=bad?'#c62828':'#6b7686'}}
+const save=()=>{const ops=diffOps();if(!ops.length)return;SYNCED=snap();__pend++;__st('保存中…');
+  __q=__q.then(()=>__api('/api/value-chain/sync',{ops})).then(()=>{if(!--__pend)__st('已保存 '+new Date().toLocaleTimeString())}).catch(e=>{__pend--;__st('保存失败：'+e.message+'。请刷新页面后重做刚才的改动',1)})};
+const MK=['buy','fd','front','back'];
+// 总表的一行：某渠道某型号的主数据。来源 model=价值链表该型号行 cat=零售商×品类默认 ov=在总表里手改
+function mrow(ch,m){const cc=ch.split('|')[0],mg=(MD.marg[ch]||{})[m]||[],cm=((MD.catm[ch]||{})[MD.cat[m]])||[],ov=DB.chanOv[ch+'|'+m]||{},p={},src={},base={};
+  MK.forEach((k,i)=>{base[k]=mg[i]??cm[i]??null;src[k]=ov[k]!=null?'ov':mg[i]!=null?'model':cm[i]!=null?'cat':null;p[k]=ov[k]??base[k]});
+  base.rrp=(MD.rrp[cc]||{})[m]??null;const ro=DB.rrpc[cc+'|'+m];p.rrp=ro??base.rrp;src.rrp=ro!=null?'ov':base.rrp!=null?'model':null;p.vat=MD.vat[cc]??null;return{p,src,base}}
+function vcCalc(p){const n=(...a)=>a.every(x=>x!=null),c={};c.av=n(p.rrp,p.vat)?p.rrp/(1+p.vat):null;c.land=n(c.av,p.buy)?c.av*(1-p.buy):null;c.net=n(c.land,p.fd)?c.land*(1-p.fd):null;c.af=n(c.av,p.front)?c.av*(1-p.front):null;c.nl=n(c.af,p.back)?c.af*(1-p.back):null;c.mr=n(c.nl,c.land)?c.nl-c.land:null;return c}
+const f2=x=>x==null?'—':(x<=-0.005?'−':'')+Math.abs(x).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const pct=x=>+(x*100).toFixed(2)+'%';
+const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+const $=id=>document.getElementById(id);
+// ---------- 价值链总表 ----------
+let VC={mq:'',mode:'ch',ch:null,m:null,q:'',cat:'',chg:false,open:null};
+const RCHANS=CHANS.filter(ch=>ch.split('|')[1]||!CHANS.some(x=>x!==ch&&x.split('|')[0]===ch.split('|')[0]));
+const PN={rrp:'RRP 含税',buy:'KA buying margin',fd:'FD margin',front:'KA front margin',back:'KA back margin'};
+const isP=k=>k!=='rrp';const pv=(k,v)=>v==null?'—':isP(k)?pct(v):f2(v);
+function vcModels(ch){const cc=ch.split('|')[0],s=new Set([...Object.keys(MD.rrp[cc]||{}),...Object.keys(MD.marg[ch]||{})]);for(const k in DB.chanOv)if(k.startsWith(ch+'|'))s.add(k.slice(ch.length+1));for(const k in DB.rrpc)if(k.startsWith(cc+'|'))s.add(k.slice(cc.length+1));return[...s].sort()}
+function vcAllModels(){const s=new Set();RCHANS.forEach(ch=>vcModels(ch).forEach(m=>s.add(m)));return[...s].sort()}
+function vcRows(){if(VC.mode==='ch'){let ms=vcModels(VC.ch);const q=VC.q.trim().toUpperCase();if(q)ms=ms.filter(m=>m.toUpperCase().includes(q));if(VC.cat)ms=ms.filter(m=>(MD.cat[m]||'')===VC.cat);let R=ms.map(m=>({ch:VC.ch,m,r:mrow(VC.ch,m)}));if(VC.chg)R=R.filter(x=>Object.values(x.r.src).includes('ov'));return R}
+  return RCHANS.filter(ch=>vcModels(ch).includes(VC.m)).map(ch=>({ch,m:VC.m,r:mrow(ch,VC.m)})).filter(x=>x.r.p.rrp!=null||MK.some(k=>x.r.p[k]!=null))}
+const srcTxt={model:'价值链表里这个型号的行',cat:'这个型号没有单独的行，用的是「零售商 × 品类」的默认值',ov:'你在总表里手改的',null:'没有数据'};
+function vcCell(x,k){const v=x.r.p[k],s=x.r.src[k],b=x.r.base[k],P=k!=='rrp';return`<input data-vc="${k}" data-ch="${esc(x.ch)}" data-m="${esc(x.m)}" value="${v==null?'':P?+(v*100).toFixed(4):v}" class="${s==='ov'?'chg':s==='cat'?'fb':s==null?'miss':''}" title="${srcTxt[s]}${s==='ov'?'；原值 '+pv(k,b):''}">${P?'%':''}`}
+function vcDetail(x){const p=x.r.p,c=vcCalc(p),cc=x.ch.split('|')[0],cu=MD.cur[cc]||'EUR',e=MD.conf[cc+'|'+x.m],P=k=>p[k]==null?'?':pct(p[k]);
+  const st=(n,name,f,sub,v)=>`<span><b>${n}</b> ${name}</span><i>${f}　=　${sub}</i><b class="r">= ${f2(v)}</b>`;
+  let h=`<div class="steps">`+st('①','After VAT','RRP ÷ (1 + VAT)',`${f2(p.rrp)} ÷ ${p.vat==null?'?':(1+p.vat).toFixed(2)}`,c.av)+st('②','Landing price','① × (1 − KA buying)',`${f2(c.av)} × (1 − ${P('buy')})`,c.land)+st('③','Net price（FD 进货价）','② × (1 − FD margin)',`${f2(c.land)} × (1 − ${P('fd')})`,c.net)+st('④','After front','① × (1 − KA front)',`${f2(c.av)} × (1 − ${P('front')})`,c.af)+st('⑤','Net landing','④ × (1 − KA back)',`${f2(c.af)} × (1 − ${P('back')})`,c.nl)+st('⑥','Margin rebate（常规返利 / 件）','⑤ − ②',`${f2(c.nl)} − ${f2(c.land)}`,c.mr)+`</div>`;
+  h+=`<div class="sub">币种 ${cu} · 数据来源：`+['rrp',...MK].map(k=>`${PN[k]} <span class="tag ${x.r.src[k]==='ov'||x.r.src[k]==='cat'?'w':''}">${k==='rrp'&&x.r.src[k]==='model'?'ERP 价格表':{model:'价值链表',cat:'品类默认（'+esc(MD.cat[x.m]||'')+'）',ov:'覆盖值，'+(k==='rrp'?'ERP 价格表 ':'原值 ')+pv(k,x.r.base[k]),null:'缺'}[x.r.src[k]]}</span>`).join('　')+`</div>`;
+  if(e!=null)h+=`<div class="warn bad" style="display:inline-block">RRP 和 ERP 价格表不一致：这里用的是 ${f2(p.rrp)}，ERP 价格表是 ${f2(e)}。请确认哪个对；ERP 对的话点「这一行恢复默认值」。</div>`;
+  if(Object.values(x.r.src).includes('ov'))h+=`<div style="margin-top:8px"><button data-vcreset="${esc(x.ch+'|'+x.m)}">这一行恢复默认值</button></div>`;return h}
+function vcPick(){const q=VC.mq.trim().toUpperCase();return vcAllModels().filter(m=>!q||m.toUpperCase().includes(q))}
+function vcChips(){const ms=vcPick(),G={};ms.forEach(m=>{(G[MD.cat[m]||'其他']=G[MD.cat[m]||'其他']||[]).push(m)});const ks=Object.keys(G).sort((a,b)=>(a==='其他')-(b==='其他')||a.localeCompare(b));
+  return ks.length?ks.map(k=>`<div class="mg"><span class="mgl">${esc(k)} <small>${G[k].length}</small></span><span class="mgc">${G[k].map(m=>`<button class="chip ${m===VC.m?'on':''}" data-pm="${esc(m)}">${esc(m)}</button>`).join('')}</span></div>`).join(''):'<div class="empty" style="padding:14px">没有匹配的型号</div>'}
+function vcRender(){if(!VC.ch)VC.ch=RCHANS[0];if(!RCHANS.includes(VC.ch))VC.ch=RCHANS[0];const all=vcAllModels();if(!VC.m)VC.m=all[0];
+  const cc=VC.ch.split('|')[0],cats=[...new Set(vcModels(VC.ch).map(m=>MD.cat[m]).filter(Boolean))].sort(),R=vcRows();
+  const nOv=Object.keys(DB.chanOv).reduce((a,k)=>a+Object.keys(DB.chanOv[k]).length,0)+Object.keys(DB.rrpc).length;
+  let h=`<div class="vcbar"><span class="nav"><button data-vcmode="ch" class="${VC.mode==='ch'?'on':''}">按渠道看全部型号</button><button data-vcmode="m" class="${VC.mode==='m'?'on':''}">按型号看全部渠道</button></span>`;
+  if(VC.mode==='ch')h+=`<select id="vcch">${RCHANS.map(x=>`<option value="${esc(x)}" ${x===VC.ch?'selected':''}>${esc(chanLabel(x))}</option>`).join('')}</select><input type="text" id="vcq" placeholder="搜索型号…" value="${esc(VC.q)}"><select id="vccat"><option value="">全部品类</option>${cats.map(c=>`<option ${c===VC.cat?'selected':''}>${esc(c)}</option>`).join('')}</select><label><input type="checkbox" id="vcchg" ${VC.chg?'checked':''}> 只看手改过的</label>`;
+  else h+=`<input type="text" id="vcmq" placeholder="搜索型号，回车选第一个…" value="${esc(VC.mq)}" style="width:220px"><span>当前：<b style="font-size:14px">${esc(VC.m)}</b> <span class="sub">${esc(MD.cat[VC.m]||'')}</span></span>`;
+  h+=`<span style="margin-left:auto"></span>${VC.mode==='ch'?'<button id="vcadd">＋ 型号</button>':''}<button id="vcexp">导出这张表 CSV</button></div>`;
+  if(VC.mode==='m')h+=`<div class="vcard mpick" id="vcmp">${vcChips()}</div>`;
+  const TH=(c,n,f)=>`<th class="${c}">${n}${f?`<small>${f}</small>`:''}</th>`;
+  h+=`<div class="vcard"><h3>常规价值链 <span>${VC.mode==='ch'?esc(chanLabel(VC.ch))+' · VAT '+(MD.vat[cc]==null?'—':pct(MD.vat[cc]))+' · 币种 '+(MD.cur[cc]||'EUR')+' · '+R.length+' 个型号':'型号 '+esc(VC.m)+' 在 '+R.length+' 个渠道'}　·　点任意一行，展开看代入数字后的每一步</span></h3>
+  <div class="lg"><span><i></i>输入（可改，改了就存进数据库）</span><span><i class="b"></i>和导入的原值 / ERP 价格表不同</span><span><i class="c"></i>按公式算出来的</span><span><i class="m"></i>缺数据</span><span><b style="color:#a06a00">棕色字</b> = 型号没有单独的行，用的品类默认</span>${nOv?`<span>共 ${nOv} 处手改</span>`:''}</div>
+  <div class="vscroll"><table class="vt"><tr><th class="l">${VC.mode==='ch'?'型号':'渠道'}</th>${VC.mode==='ch'?'<th class="l">品类</th>':'<th>VAT</th>'}${TH('in','RRP 含税','输入')}${TH('cal','① After VAT','RRP ÷ (1+VAT)')}${TH('in','KA buying','输入')}${TH('cal','② Landing','① × (1 − KA buying)')}${TH('in','FD margin','输入')}${TH('cal','③ Net price<br>FD 进货价','② × (1 − FD margin)')}${TH('in','KA front','输入')}${TH('cal','④ After front','① × (1 − KA front)')}${TH('in','KA back','输入')}${TH('cal','⑤ Net landing','④ × (1 − KA back)')}${TH('cal','⑥ Margin rebate','⑤ − ②')}</tr>`;
+  h+=R.length?R.map(x=>{const c=vcCalc(x.r.p),key=x.ch+'|'+x.m,xc=x.ch.split('|')[0],e=MD.conf[xc+'|'+x.m];
+    return`<tr class="vr ${VC.open===key?'open':''}" data-vk="${esc(key)}"><td class="l"><b>${VC.mode==='ch'?esc(x.m):esc(chanLabel(x.ch))}</b>${e!=null?' <span class="tag w" title="ERP 价格表是 '+f2(e)+'">RRP 待确认</span>':''}</td>${VC.mode==='ch'?`<td class="l">${esc(MD.cat[x.m]||'')}</td>`:`<td>${x.r.p.vat==null?'—':pct(x.r.p.vat)}</td>`}<td>${vcCell(x,'rrp')}</td><td class="cal">${f2(c.av)}</td><td>${vcCell(x,'buy')}</td><td class="cal">${f2(c.land)}</td><td>${vcCell(x,'fd')}</td><td class="cal key">${f2(c.net)}</td><td>${vcCell(x,'front')}</td><td class="cal">${f2(c.af)}</td><td>${vcCell(x,'back')}</td><td class="cal key">${f2(c.nl)}</td><td class="cal key">${f2(c.mr)}</td></tr>`+(VC.open===key?`<tr class="vd"><td colspan="13">${vcDetail(x)}</td></tr>`:'')}).join(''):`<tr><td colspan="13" class="empty">没有符合条件的型号</td></tr>`;
+  h+=`</table></div></div>`;
+  const sc=document.querySelector('.vscroll'),st=sc?sc.scrollTop:0;$('vc').innerHTML=h;const s2=document.querySelector('.vscroll');if(s2)s2.scrollTop=st}
+function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click()}
+document.addEventListener('click',e=>{const t=e.target;if(t.closest('select,input,textarea,label'))return;
+  if(t.dataset.pm){VC.m=t.dataset.pm;VC.open=null;vcRender();return}
+  if(t.dataset.vcmode){VC.mode=t.dataset.vcmode;VC.open=null;vcRender();return}
+  if(t.dataset.vcreset){const k=t.dataset.vcreset,a=k.split('|');delete DB.chanOv[k];delete DB.rrpc[a[0]+'|'+a.slice(2).join('|')];save();vcRender();return}
+  if(t.id==='vcadd'){const m=(prompt('新型号的名称（如 P75-P1）')||'').trim();if(m){DB.chanOv[VC.ch+'|'+m]=DB.chanOv[VC.ch+'|'+m]||{};VC.q='';VC.cat='';VC.chg=false;VC.open=VC.ch+'|'+m;save();vcRender()}return}
+  if(t.id==='vcexp'){const q=s=>'"'+String(s??'').replace(/"/g,'""')+'"',n=x=>x==null?'':+x.toFixed(4);const csv=[['渠道','型号','品类','RRP','VAT','After VAT','KA buying','Landing','FD margin','Net price','KA front','After front','KA back','Net landing','Margin rebate'].join(',')].concat(vcRows().map(x=>{const p=x.r.p,c=vcCalc(p);return[chanLabel(x.ch),x.m,MD.cat[x.m]||'',n(p.rrp),n(p.vat),n(c.av),n(p.buy),n(c.land),n(p.fd),n(c.net),n(p.front),n(c.af),n(p.back),n(c.nl),n(c.mr)].map(q).join(',')})).join('\n');dl('价值链总表_'+(VC.mode==='ch'?VC.ch.replace('|','_'):VC.m)+'.csv','﻿'+csv,'text/csv');return}
+  const vr=t.closest('tr.vr');if(vr){VC.open=VC.open===vr.dataset.vk?null:vr.dataset.vk;vcRender();return}});
+document.addEventListener('input',e=>{if(e.target.id==='vcmq'){VC.mq=e.target.value;$('vcmp').innerHTML=vcChips()}});
+document.addEventListener('keydown',e=>{if(e.target.id==='vcmq'&&e.key==='Enter'){const m=vcPick()[0];if(m){VC.m=m;VC.open=null;vcRender();const q=$('vcmq');q.focus();q.select()}}});
+document.addEventListener('change',e=>{const t=e.target;
+  if(t.id==='vcch'){VC.ch=t.value;VC.cat='';VC.open=null;vcRender();return}if(t.id==='vcm'){VC.m=t.value;VC.open=null;vcRender();return}if(t.id==='vccat'){VC.cat=t.value;vcRender();return}if(t.id==='vcchg'){VC.chg=t.checked;vcRender();return}
+  if(t.id==='vcq'){VC.q=t.value;vcRender();const q=$('vcq');q.focus();q.setSelectionRange(q.value.length,q.value.length);return}
+  if(t.dataset.vc){const k=t.dataset.vc,ch=t.dataset.ch,m=t.dataset.m,cc=ch.split('|')[0];let v=parseNum(t.value);
+    if(k==='rrp'){if(isNaN(v)||v===mrow(ch,m).base.rrp)delete DB.rrpc[cc+'|'+m];else DB.rrpc[cc+'|'+m]=v}
+    else{if(!isNaN(v))v=+(v/100).toFixed(6);const o=DB.chanOv[ch+'|'+m]||(DB.chanOv[ch+'|'+m]={});const b=mrow(ch,m).base[k];if(isNaN(v)||(b!=null&&Math.abs(v-b)<1e-9))delete o[k];else o[k]=v}
+    save();vcRender();return}});
+vcRender();
+})();
+</script></body></html>

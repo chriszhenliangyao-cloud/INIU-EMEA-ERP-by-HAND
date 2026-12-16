@@ -112,6 +112,8 @@ export function DashboardShell({ me, buildId, children }: Props) {
               )}
               <NavLink collapsed={collapsed} href="/admin/po-shipment">🚚 Shipment Workflow</NavLink>
               <NavLink collapsed={collapsed} href="/admin/fulfillment">📋 履约看板 · 单据/交期/开票</NavLink>
+              <NavLink collapsed={collapsed} href="/admin/value-chain">🔗 Value Chain 价值链</NavLink>
+              <NavLink collapsed={collapsed} href="/admin/value-chain/table">📐 价值链总表 · 毛利率</NavLink>
               <NavLink collapsed={collapsed} href="/admin/sales">👤 Sales Reps</NavLink>
               <NavLink collapsed={collapsed} href="/admin/ka">🗺️ KA Channel Map</NavLink>
               <NavLink collapsed={collapsed} href="/admin/sku/map">🧬 SKU Product Map</NavLink>
