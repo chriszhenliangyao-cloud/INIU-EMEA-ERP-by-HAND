@@ -1,1 +1,1 @@
-{ "version": "0.0.1", "configurations": [ { "name": "erp-dev", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "--", "-p", "3111"], "port": 3111 } ] }
+{ "version": "0.0.1", "configurations": [ { "name": "erp-dev", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "--", "-p", "3111"], "port": 3111 }, { "name": "shipping-docs-demo", "runtimeExecutable": "npm", "runtimeArgs": ["--prefix", "/Users/chrisyao/Desktop/发货资料生成-迁移包/demo", "start"], "port": 4321 } ] }
