@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { getCurrentUser } from '@/lib/auth/current-user'
 
 // 关闭路由静态化，每次 invocation 都新算
@@ -22,8 +23,8 @@ export async function GET() {
       { data: dbSkus },
       { data: dbKas },
       { data: dbCountries },
-      { data: psiRaw },
-      { data: throughRaw },
+      psiRaw,
+      throughRaw,
     ] = await Promise.all([
       supabase.from('sku')
         .select('code, name, category, series, family')
@@ -36,21 +37,21 @@ export async function GET() {
       //   - SI/SO/ST/Stock 4 个 metric：字节级一致于旧 weekly_psi（5 层交叉验证 MD5 通过）
       //   - DOS：SQL window function 实时派生 = stock_qty / avg4(COALESCE(so_qty, st_qty)) * 7
       // RLS 跟着底层 weekly_psi_v2.can_access_country(country_id)
-      // 仍保留 range() — PostgREST max-rows 限制是表/view 级的
-      supabase.from('weekly_psi_long_compat')
-        .select('country_id, ka_id, sku_id, iso_year, iso_week, week_label, metric, qty')
-        .order('week_label')
-        .range(0, 49999),
+      // 分页读全：单次请求会被 PostgREST max-rows 截断，丢掉的正好是最新几周
+      fetchAllRows((from, to) => supabase.from('weekly_psi_long_compat')
+        .select('country_id, ka_id, sku_id, iso_year, iso_week, week_label, metric, qty', { count: 'exact' })
+        .order('week_label').order('country_id').order('ka_id').order('sku_id').order('metric')
+        .range(from, to)),
       // Sell-through 渠道明细：FD 的 ST 拆到下游 retailer（through_ka_id 非空的行）。
       // compat 视图刻意排除了这些行，所以单独拉，喂给「渠道流向」翻转卡。RLS 同样按 country 隔离。
-      supabase.from('weekly_psi_v2')
-        .select('country_id, ka_id, through_ka_id, sku_id, week_label, st_qty')
+      fetchAllRows((from, to) => supabase.from('weekly_psi_v2')
+        .select('country_id, ka_id, through_ka_id, sku_id, week_label, st_qty', { count: 'exact' })
         .not('through_ka_id', 'is', null)
-        .order('week_label')
-        .range(0, 49999),
+        .order('week_label').order('id')
+        .range(from, to)),
     ])
 
-    if (!dbSkus || !dbKas || !dbCountries || !psiRaw) {
+    if (!dbSkus || !dbKas || !dbCountries) {
       return NextResponse.json({
         backendError: 'Failed to load master data',
         products: [], productsFamily: [], retailers: [], weeklyPSI: [], channelFlow: [], weeks: [], config: {}, userCountries: [],
@@ -154,7 +155,7 @@ export async function GET() {
 
     // ─── channelFlow：FD sell-through 拆到下游 retailer 的明细（翻转卡多柱图用）──
     // 一行 = 某 distributor 某周某 SKU 卖给某下游 retailer 的 ST。Stock 复用 weeklyPSI 里 distributor 的 Stock metric。
-    const channelFlow = (throughRaw ?? []).map((r: any) => {
+    const channelFlow = throughRaw.map((r: any) => {
       const dist = kaById[r.ka_id]
       const ret = kaById[r.through_ka_id]
       const sku = skuById[r.sku_id]
