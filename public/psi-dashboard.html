@@ -1231,6 +1231,10 @@ var soTrendChart, stockTrendChart, pieChart, stockPieChart;
 var pieHiddenProducts = {}; // shared only between the two pie charts
 
 function renderAll() {
+  var isFD = state.viewMode === 'fd';
+  document.getElementById('psi-retailer-view').style.display = isFD ? 'none' : '';
+  document.getElementById('psi-fd-view').style.display = isFD ? '' : 'none';
+  if (isFD) { window.FdView.render(); return; }
   updateViewLabels();
   renderSOTrend();
   renderStockTrend();
@@ -2949,6 +2953,366 @@ document.addEventListener('DOMContentLoaded', initApp);
   <!-- ===== View: Dashboard ===== -->
   <div id="psi-view-dashboard">
 
+  <!-- ===== FD 视图：每周 ST / 库存数字表 + 趋势图（Chris 2026-12-23）===== -->
+  <div id="psi-fd-view" class="fdv" style="display:none;">
+    <div class="fdv-bar">
+      <div class="fdv-seg" id="fdv-dist" role="group" aria-label="分销商"></div>
+      <div class="fdv-seg" id="fdv-range" role="group" aria-label="周数"></div>
+      <select id="fdv-sort" class="fdv-ctl" aria-label="排序">
+        <option value="series">按系列排</option>
+        <option value="stock">按最新库存排</option>
+        <option value="st">按最新一周 ST 排</option>
+      </select>
+      <input id="fdv-search" class="fdv-ctl" type="search" placeholder="搜索 SKU" aria-label="搜索 SKU">
+      <button type="button" id="fdv-toggle" class="fdv-ctl">隐藏图</button>
+      <button type="button" id="fdv-copy" class="fdv-ctl">复制表格</button>
+      <button type="button" id="fdv-export" class="fdv-ctl" title="全量导出：全部国家、渠道、产品、周，不受筛选影响">导出全部 PSI</button>
+    </div>
+    <div class="fdv-scroll" id="fdv-scroll" tabindex="0" role="region" aria-label="每周 ST 和库存表"><table id="fdv-table"></table></div>
+    <p class="fdv-foot" id="fdv-foot"></p>
+  </div>
+
+  <style>
+  .fdv{ --fdv-line:#e2e8f0; --fdv-strong:#b8c2d0; --fdv-head:#eef2f7; --fdv-mut:#5b6475; --fdv-blue:#1f5fbf;
+    background:#fff; border:1px solid var(--fdv-line); border-radius:10px; box-shadow:0 1px 2px rgba(15,23,42,0.04); overflow:hidden; font-size:14px; line-height:1.4; }
+  .fdv-bar{ display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; padding:12px 16px; }
+  .fdv-seg{ display:inline-flex; flex-wrap:wrap; border:1px solid var(--fdv-strong); border-radius:7px; overflow:hidden; }
+  .fdv-seg button{ padding:0 13px; min-height:36px; background:#fff; border:0; cursor:pointer; }
+  .fdv-seg button[aria-pressed=true]{ background:#111827; color:#fff; font-weight:600; }
+  .fdv-ctl{ min-height:36px; padding:0 12px; border:1px solid var(--fdv-strong); border-radius:7px; background:#fff; }
+  button.fdv-ctl{ cursor:pointer; }
+  input.fdv-ctl{ width:170px; }
+  .fdv :focus-visible{ outline:2px solid var(--fdv-blue); outline-offset:-2px; }
+  .fdv-scroll{ overflow:auto; height:calc(100vh - 210px); min-height:420px; border-top:1px solid var(--fdv-strong); }
+  .fdv table{ border-collapse:separate; border-spacing:0; width:100%; font-variant-numeric:tabular-nums; }
+  .fdv th, .fdv td{ padding:4px 10px; text-align:right; white-space:nowrap; border-bottom:1px solid var(--fdv-line); background:#fff; }
+  .fdv thead{ position:sticky; top:0; z-index:4; }
+  .fdv thead th{ background:var(--fdv-head); border-bottom-color:var(--fdv-strong); padding-top:8px; padding-bottom:8px; }
+  .fdv .fdv-sku{ position:sticky; left:0; z-index:1; width:230px; min-width:230px; max-width:230px; text-align:left; white-space:normal; vertical-align:top; font-weight:600; border-bottom-color:var(--fdv-strong); }
+  .fdv .fdv-sku small{ display:block; font-weight:400; font-size:12px; color:var(--fdv-mut); }
+  .fdv .fdv-sku button{ background:none; border:0; padding:0; font:inherit; text-align:left; cursor:pointer; }
+  .fdv .fdv-sku .fdv-exp{ font-weight:400; font-size:12px; color:var(--fdv-blue); margin-top:2px; }
+  .fdv .fdv-metric{ position:sticky; left:230px; z-index:1; text-align:left; font-weight:400; color:var(--fdv-mut); border-right:1px solid var(--fdv-strong); }
+  .fdv thead .fdv-sku, .fdv thead .fdv-metric{ z-index:3; }
+  .fdv .fdv-spark{ width:92px; padding:2px 8px; text-align:left; }
+  .fdv .fdv-st td, .fdv .fdv-st .fdv-metric{ color:var(--fdv-blue); border-bottom:0; }
+  .fdv .fdv-st td{ font-weight:600; }
+  .fdv .fdv-stock td, .fdv .fdv-stock .fdv-metric{ border-bottom-color:var(--fdv-strong); }
+  .fdv td.fdv-latest{ background:#f3f7fd; }
+  .fdv td.fdv-zero{ color:#767f8f !important; font-weight:400 !important; }
+  .fdv .fdv-total th, .fdv .fdv-total td, .fdv .fdv-group td{ background:var(--fdv-head); }
+  .fdv .fdv-group th{ position:sticky; left:0; background:var(--fdv-head); text-align:left; font-size:13px; }
+  .fdv tr[data-model]{ cursor:pointer; }
+  .fdv tr[data-model]:hover td, .fdv tr[data-model]:hover .fdv-metric{ background:#f3f7fd; }
+  .fdv tr.fdv-on th, .fdv tr.fdv-on td{ background:#e3eefc !important; }
+  .fdv .fdv-child th, .fdv .fdv-child td{ background:#fafbfc; font-weight:400; color:#475569; }
+  .fdv .fdv-child .fdv-sku{ padding-left:24px; border-bottom-color:var(--fdv-line); }
+  .fdv .fdv-chart th, .fdv .fdv-chart td{ background:#fff; padding:0; vertical-align:top; border-bottom-color:var(--fdv-line); }
+  .fdv .fdv-chart .fdv-sku{ width:auto; max-width:none; padding:8px 10px; font-size:15px; border-right:1px solid var(--fdv-strong); }
+  .fdv .fdv-chart .fdv-sku small{ font-size:13px; margin:2px 0 6px; }
+  .fdv .fdv-chart .fdv-sku button{ min-height:30px; padding:0 10px; border:1px solid var(--fdv-strong); border-radius:6px; font-size:13px; }
+  .fdv svg{ display:block; }
+  .fdv-chart svg text{ font-size:12px; fill:var(--fdv-mut); }
+  .fdv-chart svg .fdv-val{ fill:#111827; font-weight:600; }
+  .fdv-empty{ padding:48px 16px !important; text-align:center !important; color:var(--fdv-mut); }
+  .fdv-foot{ padding:8px 16px; font-size:13px; color:var(--fdv-mut); }
+  @media(max-width:640px){
+    .fdv .fdv-sku{ width:128px; min-width:128px; max-width:128px; overflow-wrap:anywhere; }
+    .fdv .fdv-metric{ left:128px; padding-left:6px; padding-right:6px; }
+    .fdv th, .fdv td{ padding-left:7px; padding-right:7px; }
+    .fdv .fdv-spark{ display:none; }
+  }
+  </style>
+  <script>
+  /* ============================================================
+     FD 视图：每个 SKU 两行（ST / 库存），每周一列，最新周在最右；表头上方是与周列对齐的趋势图。
+     自带筛选，不使用 Retailer 视图的 `state` 筛选项。只读 DB.weeklyPSI / DB.channelFlow。
+     ============================================================ */
+  (function(){
+    // 分销商日报缺失、但库里 ST 存成 0 的周：显示为无数据，避免看成没有出货。补到数据后从这里删掉。
+    var MISSING_ST = { 'Komsa|2026W40': true };
+    var ALL = '__all__';
+    var RANGES = [[8, '8 周'], [12, '12 周'], [26, '26 周'], [0, '全部']];
+    var ui = { dist: null, range: 12, model: null, chart: true, open: {} };
+    var bound = false, source = null, rows = [], dists = [];
+    var view = null;     // 当前图用的 { st, stock }
+    var copyGrid = [];
+
+    function $(id){ return document.getElementById(id); }
+    function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+    function fmt(n){ return Number(n).toLocaleString('en-US', { maximumFractionDigits: 0 }); }
+    function add(a, b){ return a == null ? b : b == null ? a : a + b; }
+    function cellValue(v){ return v === '' || v === null || v === undefined ? null : Number(v); }
+    function seriesOf(name){ return (PRODUCTS_META[name] || {}).series || 'Other'; }
+
+    // 把接口的「每指标一行」整理成「每 分销商×SKU 一行」
+    function build(){
+      if (source === DB) return;
+      source = DB;
+      var byKey = {}, info = {};
+      DB.weeklyPSI.forEach(function(r){
+        if (!DISTRIBUTOR_SET[r.Retailer] || (r.Metric !== 'ST' && r.Metric !== 'Stock')) return;
+        var key = r.Retailer + '|' + r.Model;
+        var row = byKey[key] || (byKey[key] = { dist: r.Retailer, model: r.Model, name: r['Product Name'], series: seriesOf(r['Product Name']), st: [], stock: [] });
+        row[r.Metric === 'ST' ? 'st' : 'stock'] = WEEKS_ALL.map(function(w){
+          return r.Metric === 'ST' && MISSING_ST[r.Retailer + '|' + w] ? null : cellValue(r[w]);
+        });
+      });
+      rows = Object.keys(byKey).map(function(k){ return byKey[k]; });
+      rows.forEach(function(r){
+        var d = info[r.dist] || (info[r.dist] = { name: r.dist, last: -1, stock: 0 });
+        WEEKS_ALL.forEach(function(w, i){ if ((r.st[i] != null || r.stock[i] != null) && i > d.last) d.last = i; });
+      });
+      rows.forEach(function(r){ info[r.dist].stock += r.stock[info[r.dist].last] || 0; });
+      // 数据最新的排前面，同周按库存
+      dists = Object.keys(info).map(function(k){ return info[k]; }).sort(function(a, b){ return b.last - a.last || b.stock - a.stock; });
+      if (ui.dist !== ALL && !info[ui.dist]) ui.dist = dists.length ? dists[0].name : null;
+    }
+
+    function scopedRows(){
+      if (ui.dist !== ALL) return rows.filter(function(r){ return r.dist === ui.dist; });
+      var merged = {};
+      rows.forEach(function(r){
+        var m = merged[r.model] || (merged[r.model] = { model: r.model, name: r.name, series: r.series, st: [], stock: [] });
+        WEEKS_ALL.forEach(function(w, i){ m.st[i] = add(m.st[i], r.st[i]); m.stock[i] = add(m.stock[i], r.stock[i]); });
+      });
+      return Object.keys(merged).map(function(k){
+        var m = merged[k];
+        // 有一家缺数据时，合计也不完整
+        WEEKS_ALL.forEach(function(w, i){ if (dists.some(function(d){ return MISSING_ST[d.name + '|' + w]; })) m.st[i] = null; });
+        return m;
+      });
+    }
+
+    // SKU → 下游渠道 → 每周 ST
+    function downstream(idx){
+      var pos = {}, out = {};
+      idx.forEach(function(i){ pos[WEEKS_ALL[i]] = i; });
+      (DB.channelFlow || []).forEach(function(r){
+        var i = pos[r.week_label];
+        if (i === undefined || !r.st || (ui.dist !== ALL && r.Distributor !== ui.dist)) return;
+        var m = out[r.Model] || (out[r.Model] = {});
+        var line = m[r.Retailer] || (m[r.Retailer] = { name: r.Retailer, st: [], total: 0 });
+        line.st[i] = (line.st[i] || 0) + r.st;
+        line.total += r.st;
+      });
+      return out;
+    }
+
+    function linePath(values, x, y){
+      var d = '', pen = false;
+      values.forEach(function(v, i){
+        if (v == null) { pen = false; return; }
+        d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1);
+        pen = true;
+      });
+      return d;
+    }
+    function maxOf(values){ return Math.max.apply(null, [1].concat(values.map(function(v){ return v || 0; }))); }
+    function minOf(values){ return Math.min.apply(null, [0].concat(values.map(function(v){ return v || 0; }))); }
+
+    function sparkBars(values){
+      var hi = maxOf(values), lo = minOf(values), step = 76 / values.length;
+      function y(v){ return 1 + 18 * (hi - v) / (hi - lo); }
+      return '<svg width="76" height="20" aria-hidden="true">' + values.map(function(v, i){
+        return v ? '<rect x="' + (i * step).toFixed(1) + '" y="' + Math.min(y(v), y(0)).toFixed(1) + '" width="' + Math.max(1, step - 1.5).toFixed(1) +
+          '" height="' + Math.max(1, Math.abs(y(v) - y(0))).toFixed(1) + '" fill="#1f5fbf"/>' : '';
+      }).join('') + '</svg>';
+    }
+    function sparkLine(values){
+      var hi = maxOf(values), lo = minOf(values), step = 76 / values.length;
+      return '<svg width="76" height="20" aria-hidden="true"><path d="' +
+        linePath(values, function(i){ return (i + 0.5) * step; }, function(v){ return 2 + 16 * (hi - v) / (hi - lo); }) +
+        '" fill="none" stroke="#5b6475" stroke-width="1.6"/></svg>';
+    }
+
+    // 趋势图：柱 = ST，线 = 库存；横坐标取表头各周列的实际位置，与下方数字对齐
+    function renderChart(){
+      var host = $('fdv-chart-cell');
+      if (!host || !view || !host.clientWidth) return;
+      host.innerHTML = '';
+      var left = host.getBoundingClientRect().left, width = host.clientWidth;
+      var heads = Array.prototype.slice.call(document.querySelectorAll('#fdv-table th[data-week]'));
+      var xs = heads.map(function(th){ var b = th.getBoundingClientRect(); return b.left - left + b.width / 2; });
+      var barW = Math.min(30, heads[0].getBoundingClientRect().width * 0.5);
+      var H = window.innerHeight < 700 ? 44 : 58, top1 = 20, top2 = top1 + H + 26, last = xs.length - 1;
+      var hi = maxOf(view.st), lo = minOf(view.st), sHi = maxOf(view.stock), sLo = minOf(view.stock);
+      function y(v){ return top1 + H * (hi - v) / (hi - lo); }
+      function ys(v){ return top2 + H * (sHi - v) / (sHi - sLo); }
+      function peak(values){ return values.reduce(function(p, v, i){ return v != null && (values[p] == null || v > values[p]) ? i : p; }, 0); }
+      function base(at){ return '<line x1="0" x2="' + width + '" y1="' + at + '" y2="' + at + '" stroke="#e2e8f0"/>'; }
+      function label(i, at, v){ return '<text class="fdv-val" x="' + xs[i] + '" y="' + at + '" text-anchor="middle">' + fmt(v) + '</text>'; }
+      var svg = '<text x="8" y="14">ST</text><text x="8" y="' + (top2 - 6) + '">库存</text>' + base(y(0)) + base(ys(0));
+      var pSt = peak(view.st), pStock = peak(view.stock);
+      view.st.forEach(function(v, i){
+        if (v == null) return;
+        var t = Math.min(y(v), y(0));
+        if (v) svg += '<rect x="' + (xs[i] - barW / 2) + '" y="' + t + '" width="' + barW + '" height="' + Math.max(1.5, Math.abs(y(v) - y(0))) + '" rx="2" fill="#1f5fbf"/>';
+        if (i === pSt || i === last) svg += label(i, t - 5, v);
+      });
+      svg += '<path d="' + linePath(view.stock, function(i){ return xs[i]; }, ys) + '" fill="none" stroke="#5b6475" stroke-width="2"/>';
+      view.stock.forEach(function(v, i){
+        if (v == null) return;
+        var mark = i === pStock || i === last;
+        svg += '<circle cx="' + xs[i] + '" cy="' + ys(v) + '" r="' + (mark ? 4 : 2.5) + '" fill="#5b6475"/>';
+        if (mark) svg += label(i, ys(v) - 8, v);
+      });
+      host.innerHTML = '<svg width="100%" height="' + (top2 + H + 8) + '" role="img" aria-label="ST 和库存每周趋势">' + svg + '</svg>';
+    }
+
+    function segHtml(options, current){
+      return options.map(function(o){
+        return '<button type="button" data-v="' + esc(o[0]) + '" aria-pressed="' + (String(o[0]) === String(current)) + '">' + esc(o[1]) + '</button>';
+      }).join('');
+    }
+
+    function render(keepScroll){
+      build();
+      bind();
+      var distOptions = dists.map(function(d){ return [d.name, d.name]; });
+      if (dists.length > 1) distOptions.push([ALL, '全部合计']);
+      $('fdv-dist').innerHTML = segHtml(distOptions, ui.dist);
+      $('fdv-range').innerHTML = segHtml(RANGES, ui.range);
+      if (!dists.length) {
+        view = null;
+        $('fdv-table').innerHTML = '<tbody><tr><td class="fdv-empty">没有分销商数据</td></tr></tbody>';
+        $('fdv-foot').textContent = '';
+        return;
+      }
+
+      // 窗口右端 = 所选分销商最后有数据的那一周（已停更的分销商也能直接看到数字）
+      var last = ui.dist === ALL ? dists[0].last : dists.filter(function(d){ return d.name === ui.dist; })[0].last;
+      var first = ui.range ? Math.max(0, last - ui.range + 1) : 0;
+      var idx = [];
+      for (var i = first; i <= last; i++) idx.push(i);
+      var crossYear = WEEKS_ALL[first].slice(0, 4) !== WEEKS_ALL[last].slice(0, 4);
+      function weekLabel(i){ return crossYear ? WEEKS_ALL[i].slice(2) : weekDisplay(WEEKS_ALL[i]); }
+
+      var query = $('fdv-search').value.trim().toLowerCase(), sort = $('fdv-sort').value;
+      var list = scopedRows().filter(function(r){
+        return idx.some(function(i){ return r.st[i] || r.stock[i]; }) && (r.name + ' ' + r.model).toLowerCase().indexOf(query) >= 0;
+      });
+      list.sort(function(a, b){
+        if (sort === 'series') return a.series.localeCompare(b.series) || a.model.localeCompare(b.model);
+        return (b[sort][last] || 0) - (a[sort][last] || 0) || a.model.localeCompare(b.model);
+      });
+      function pick(values){ return idx.map(function(i){ return values[i] == null ? null : values[i]; }); }
+      function total(metric){ return idx.map(function(i){ return list.reduce(function(s, r){ return add(s, r[metric][i]); }, null); }).map(function(v){ return v == null ? null : v; }); }
+
+      var selected = list.filter(function(r){ return r.model === ui.model; })[0] || null;
+      if (!selected) ui.model = null;
+      var sum = { st: total('st'), stock: total('stock') };
+      view = selected ? { st: pick(selected.st), stock: pick(selected.stock) } : sum;
+      var flows = downstream(idx);
+      var distName = ui.dist === ALL ? '全部合计' : ui.dist;
+
+      copyGrid = [['SKU', '型号', '指标'].concat(idx.map(weekLabel))];
+      function cells(values){
+        return values.map(function(v, n){
+          var cls = (n === values.length - 1 ? 'fdv-latest ' : '') + (v ? '' : 'fdv-zero');
+          return '<td class="' + cls + '">' + (v == null ? '–' : fmt(v)) + '</td>';
+        }).join('');
+      }
+      function pair(title, sub, st, stock, model, extra){
+        var attr = model == null ? '' : ' data-model="' + esc(model) + '"';
+        var cls = model == null ? ' fdv-total' : model === ui.model ? ' fdv-on' : '';
+        function raw(values){ return values.map(function(v){ return v == null ? '' : v; }); }
+        copyGrid.push([title, sub, 'ST'].concat(raw(st)), [title, sub, '库存'].concat(raw(stock)));
+        return '<tr class="fdv-st' + cls + '"' + attr + '><th scope="rowgroup" class="fdv-sku" rowspan="2">' +
+          (model == null ? esc(title) : '<button type="button">' + esc(title) + '</button>') + '<small>' + esc(sub) + '</small>' + (extra || '') +
+          '</th><th class="fdv-metric">ST</th><td class="fdv-spark">' + sparkBars(st) + '</td>' + cells(st) + '</tr>' +
+          '<tr class="fdv-stock' + cls + '"' + attr + '><th class="fdv-metric">库存</th><td class="fdv-spark">' + sparkLine(stock) + '</td>' + cells(stock) + '</tr>';
+      }
+
+      var html = '<thead>';
+      if (ui.chart && list.length) {
+        html += '<tr class="fdv-chart"><th class="fdv-sku" colspan="2">' + esc(selected ? selected.name : '合计') +
+          '<small>' + esc((selected ? selected.model + ' · ' : '') + distName) + '</small>' +
+          (selected ? '<button type="button" data-act="total">看合计</button>' : '<small>点任一 SKU 看它的趋势</small>') +
+          '</th><td colspan="' + (idx.length + 1) + '" id="fdv-chart-cell"></td></tr>';
+      }
+      html += '<tr><th class="fdv-sku">SKU</th><th class="fdv-metric">指标</th><th class="fdv-spark">趋势</th>' +
+        idx.map(function(i){ return '<th data-week="' + WEEKS_ALL[i] + '">' + weekLabel(i) + '</th>'; }).join('') + '</tr></thead><tbody>';
+      if (!list.length) {
+        html += '<tr><td class="fdv-empty" colspan="' + (idx.length + 3) + '">没有符合条件的 SKU</td></tr>';
+      } else {
+        html += pair('合计', list.length + ' 个 SKU', sum.st, sum.stock, null);
+        var group = null;
+        list.forEach(function(r){
+          if (sort === 'series' && r.series !== group) {
+            group = r.series;
+            html += '<tr class="fdv-group"><th colspan="2">' + esc(group) + '</th><td colspan="' + (idx.length + 1) + '"></td></tr>';
+          }
+          var channels = flows[r.model] ? Object.keys(flows[r.model]).map(function(k){ return flows[r.model][k]; }).sort(function(a, b){ return b.total - a.total; }) : [];
+          var open = channels.length > 0 && !!ui.open[r.model];
+          var extra = channels.length ? '<button type="button" class="fdv-exp" data-act="open" aria-expanded="' + open + '">' + (open ? '▾' : '▸') + ' 下游渠道 ' + channels.length + '</button>' : '';
+          html += pair(r.name, r.model, pick(r.st), pick(r.stock), r.model, extra);
+          if (open) channels.forEach(function(c){
+            var st = pick(c.st);
+            html += '<tr class="fdv-child"><th class="fdv-sku">' + esc(getDistDisplay(c.name)) + '</th><th class="fdv-metric">ST</th><td class="fdv-spark">' + sparkBars(st) + '</td>' + cells(st) + '</tr>';
+          });
+        });
+      }
+      $('fdv-table').innerHTML = html + '</tbody>';
+      if (!keepScroll) { $('fdv-scroll').scrollLeft = 1e6; $('fdv-scroll').scrollTop = 0; }
+      renderChart();
+
+      var missing = idx.filter(function(i){ return (ui.dist === ALL ? dists : [{ name: ui.dist }]).some(function(d){ return MISSING_ST[d.name + '|' + WEEKS_ALL[i]]; }); });
+      $('fdv-foot').textContent = distName + ' 数据到 ' + WEEKS_ALL[last] + '。ST 是分销商出给渠道的量，负数是退货或冲销；库存是周末库存。“–”表示没有数据' +
+        (missing.length ? '，其中 ' + missing.map(weekLabel).join('、') + ' 是分销商日报缺失' : '') + '。下游渠道只列已在 ERP 建档的客户，加起来可能小于 ST。';
+    }
+
+    function bind(){
+      if (bound) return;
+      bound = true;
+      $('fdv-dist').addEventListener('click', function(e){
+        var b = e.target.closest('button'); if (!b) return;
+        ui.dist = b.getAttribute('data-v'); ui.open = {}; render();
+      });
+      $('fdv-range').addEventListener('click', function(e){
+        var b = e.target.closest('button'); if (!b) return;
+        ui.range = Number(b.getAttribute('data-v')); render();
+      });
+      $('fdv-sort').addEventListener('change', function(){ render(); });
+      $('fdv-search').addEventListener('input', function(){ render(true); });
+      $('fdv-toggle').addEventListener('click', function(){
+        ui.chart = !ui.chart;
+        $('fdv-toggle').textContent = ui.chart ? '隐藏图' : '显示图';
+        render(true);
+      });
+      $('fdv-export').addEventListener('click', exportFullPsiExcel);
+      $('fdv-copy').addEventListener('click', function(){
+        var btn = $('fdv-copy');
+        function done(text){ btn.textContent = text; setTimeout(function(){ btn.textContent = '复制表格'; }, 2000); }
+        if (!navigator.clipboard) { done('复制失败'); return; }
+        navigator.clipboard.writeText(copyGrid.map(function(r){ return r.join('\t'); }).join('\n'))
+          .then(function(){ done('已复制，可粘贴到 Excel'); }, function(){ done('复制失败'); });
+      });
+      $('fdv-table').addEventListener('click', function(e){
+        var act = e.target.closest('[data-act]'), row = e.target.closest('tr[data-model]');
+        if (act && act.getAttribute('data-act') === 'total') { ui.model = null; render(true); return; }
+        if (!row) return;
+        var model = row.getAttribute('data-model');
+        if (act) { ui.open[model] = !ui.open[model]; render(true); return; }
+        if (String(window.getSelection())) return;   // 正在选中数字复制，不切换
+        ui.model = ui.model === model ? null : model;
+        render(true);
+      });
+      // 宽度变化，或从隐藏状态重新显示时，重新对齐图和周列
+      var width = 0;
+      new ResizeObserver(function(){
+        var w = $('fdv-scroll').clientWidth;
+        if (w && w !== width) { width = w; $('fdv-scroll').scrollLeft = 1e6; renderChart(); }
+      }).observe($('fdv-scroll'));
+    }
+
+    window.FdView = { render: render };
+  })();
+  </script>
+
+  <!-- ===== Retailer 视图 ===== -->
+  <div id="psi-retailer-view">
+
   <!-- Filter Bar -->
   <div style="background:#fff; border-radius:10px; border:1px solid #e2e8f0; box-shadow:0 1px 2px rgba(15,23,42,0.04); padding:14px 20px; margin-bottom:16px; display:flex; flex-wrap:wrap; align-items:flex-start; gap:20px;">
 
@@ -3124,6 +3488,7 @@ document.addEventListener('DOMContentLoaded', initApp);
     </div><!-- /cf-inner -->
   </div><!-- /cf-flip -->
 
+  </div><!-- /#psi-retailer-view -->
   </div><!-- /#psi-view-dashboard -->
 
   <!-- ===== View: Weekly Analysis ===== -->
