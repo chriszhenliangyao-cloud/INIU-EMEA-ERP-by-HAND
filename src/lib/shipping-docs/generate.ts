@@ -99,9 +99,11 @@ export async function generateShipmentZip(job: Job): Promise<Buffer> {
       [/^EAN\b/i,'EAN: '+l.ean],[/^ICP Ref\./i,'ICP Ref.: '+(l.reference||'')],[/^HS Code\b/i,'HS Code: '+(l.reference||'')],
     ])
   }))
-  const body=markup.replace(/(<w:body(?:\s[^>]*)?>)[\s\S]*?(<w:sectPr(?:\s[^>]*)?>[\s\S]*?<\/w:sectPr>\s*<\/w:body>)/,
-    (_all,open:string,section:string)=>open+labels.join(pageBreak)+section)
-  if(body===markup)throw new Error('Unable to finalize Word page layout')
+  // The body's own section properties are the last ones in the file. Earlier ones belong to the template's
+  // sample pages (the LINKU template has 42) and must go with them, or old labels and broken XML reach the output.
+  const bodyOpen=markup.match(/<w:body(?:\s[^>]*)?>/), section=markup.lastIndexOf('<w:sectPr')
+  if(!bodyOpen||bodyOpen.index===undefined||section<0)throw new Error('Unable to finalize Word page layout')
+  const body=markup.slice(0,bodyOpen.index+bodyOpen[0].length)+labels.join(pageBreak)+markup.slice(section)
   doc.file('word/document.xml',body)
   const zip=new JSZip(), name=c.prefix+'-'+shipmentZipName(po,date).slice(9,-4)
   zip.file(name+'-DeliveryNote.xlsx',Buffer.from(await dn.xlsx.writeBuffer() as ArrayBuffer))
