@@ -3023,7 +3023,11 @@ document.addEventListener('DOMContentLoaded', initApp);
   /* 左右两侧留白，最新一周不贴边 */
   .fdv th.fdv-sku, .fdv .fdv-group th{ padding-left:16px; }
   .fdv td:last-child, .fdv thead tr:last-child th:last-child{ padding-right:24px; }
-  .fdv #fdv-chart-cell{ padding:0; }
+  .fdv #fdv-chart-cell{ padding:0; position:relative; }
+  .fdv-tip{ position:absolute; top:22px; min-width:112px; padding:8px 12px; border:1px solid var(--fdv-strong); border-radius:8px; background:#fff; box-shadow:0 4px 14px rgba(15,23,42,0.16); font-size:13px; text-align:left; pointer-events:none; }
+  .fdv-tip[hidden]{ display:none; }
+  .fdv-tip div{ display:flex; justify-content:space-between; gap:16px; color:var(--fdv-mut); }
+  .fdv-tip b{ color:#111827; }
   .fdv td .fdv-who{ background:none; border:0; padding:0; font:inherit; color:inherit; cursor:pointer; text-decoration:underline dotted; text-underline-offset:4px; text-decoration-thickness:1px; }
   .fdv td .fdv-who:hover{ text-decoration-style:solid; }
   .fdv td.fdv-pick{ background:#111827 !important; color:#fff !important; }
@@ -3233,7 +3237,29 @@ document.addEventListener('DOMContentLoaded', initApp);
         svg += '<circle cx="' + xs[i] + '" cy="' + ys(v) + '" r="' + (mark ? 4 : 2.5) + '" fill="#5b6475"/>';
         if (mark) svg += label(i, ys(v) - 8, v);
       });
-      host.innerHTML = '<svg width="100%" height="' + (view.stock ? top2 + H + 8 : top1 + H + 10) + '" role="img" aria-label="' + (view.stock ? 'ST 和库存' : 'ST ') + '每周趋势">' + svg + '</svg>';
+      host.innerHTML = '<svg width="100%" height="' + (view.stock ? top2 + H + 8 : top1 + H + 10) + '" role="img" aria-label="' + (view.stock ? 'ST 和库存' : 'ST ') + '每周趋势">' + svg + '<g class="fdv-mark"></g></svg><div class="fdv-tip" hidden></div>';
+
+      // 鼠标移到（手机上点到）某一周：标出这一周的点，并显示这一周的数据
+      var mark = host.querySelector('.fdv-mark'), tip = host.querySelector('.fdv-tip'), shown = -1;
+      function hide(){ shown = -1; mark.innerHTML = ''; tip.hidden = true; }
+      function dot(at, color){ return '<circle cx="' + xs[shown] + '" cy="' + at + '" r="5" fill="' + color + '" stroke="#fff" stroke-width="2"/>'; }
+      function line(name, v){ return '<div><span>' + name + '</span><b>' + (v == null ? '无数据' : fmt(v)) + '</b></div>'; }
+      host.onpointerleave = hide;
+      host.onpointerdown = host.onpointermove = function(e){
+        var x = e.clientX - host.getBoundingClientRect().left;
+        var near = xs.reduce(function(p, at, i){ return Math.abs(at - x) < Math.abs(xs[p] - x) ? i : p; }, 0);
+        if (Math.abs(xs[near] - x) > heads[near].offsetWidth) { hide(); return; }
+        if (near === shown) return;
+        shown = near;
+        var st = view.st[near], stk = stock[near];
+        mark.innerHTML = '<line x1="' + xs[near] + '" x2="' + xs[near] + '" y1="' + top1 + '" y2="' + (view.stock ? top2 + H : top1 + H) + '" stroke="#5b6475" stroke-dasharray="3 3"/>' +
+          (st == null ? '' : dot(y(st), '#1f5fbf')) + (stk == null ? '' : dot(ys(stk), '#5b6475'));
+        tip.innerHTML = '<strong>' + esc(heads[near].textContent) + '</strong>' + line('ST', st) + (view.stock ? line('库存', stk) : '');
+        tip.hidden = false;
+        // 默认放在右边，右边放不下时放左边，不盖住当前的点
+        var gap = 14, right = $('fdv-scroll').getBoundingClientRect().left + $('fdv-scroll').clientWidth - host.getBoundingClientRect().left;
+        tip.style.left = (xs[near] + gap + tip.offsetWidth > right ? xs[near] - gap - tip.offsetWidth : xs[near] + gap) + 'px';
+      };
     }
 
     // 右侧明细：点中的那个 ST 是哪天、给了谁、多少台
@@ -3340,7 +3366,7 @@ document.addEventListener('DOMContentLoaded', initApp);
           var on = p && p.week === i && p.model == model && p.customer == customer;
           var text = v == null ? '–' : fmt(v);
           if (v != null && has[i + '|' + (model == null ? '' : model) + '|' + (customer == null ? '' : customer)]) {
-            text = '<button type="button" class="fdv-who" title="看给了谁" data-week-index="' + i + '"' +
+            text = '<button type="button" class="fdv-who" aria-label="ST ' + text + '，看给了谁" data-week-index="' + i + '"' +
               (model == null ? '' : ' data-who-model="' + esc(model) + '"') + (customer == null ? '' : ' data-who-customer="' + esc(customer) + '"') + '>' + text + '</button>';
           }
           return '<td class="' + (n === values.length - 1 ? 'fdv-latest ' : '') + (v ? '' : 'fdv-zero ') + (on ? 'fdv-pick' : '') + '">' + text + '</td>';
