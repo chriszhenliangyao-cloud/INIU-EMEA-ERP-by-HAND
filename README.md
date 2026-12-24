@@ -30,7 +30,7 @@
 | `/admin/sales` | Sales Rep 主数据管理（含 super_admin 角色控制 + 国家分配 chips）| ✅ |
 | `/forecast?view=summary` | 4 国 × 动态月数预测 summary（admin 默认 · 含 Total/Stock-FD/Stock-HQ 列）| ✅ |
 | `/forecast?view=edit` | 销售填报 + Σ PO/Σ SO 历史参考 + Manage Channels modal（**周期一旦离开 draft，sales 自动锁定只读**）| ✅ |
-| `/psi` | PSI 周度看板（SO / ST / Stock / 派生 DOS · FD 视图 = 每 SKU 每周 ST/库存数字表 + 趋势图 + 每次 ST 给了哪个客户 · 持久 iframe · **Export Excel 完整格式**）| ✅ |
+| `/psi` | PSI 周度看板（SO / ST / Stock / 派生 DOS · 默认 FD，可切 Retailer，同一套布局 = 每 SKU 每周 ST（Retailer 为 SO）/库存数字表 + 趋势图 + 每次 ST 给了哪个客户 · 持久 iframe · **Export Excel 完整格式**）| ✅ |
 | `/performance` | 季度 KPI 记分卡（FCST vs Achieve vs Attainment% + Score）· 季度复盘翻卡（含上季 Target 列）| ✅ |
 | `/po` | 客户订单(PO)看板（按 PO Date × Qty Ordered · 未发货清单可填 notes · 表头内筛选）**暂仅 Chris 可见** | 🔒 |
 
