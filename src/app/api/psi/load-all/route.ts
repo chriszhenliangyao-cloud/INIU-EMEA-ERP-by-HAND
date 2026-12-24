@@ -7,6 +7,15 @@ import { getCurrentUser } from '@/lib/auth/current-user'
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
+/** '2026-12-14' → '2026W51'（ISO 周，周四所在的年） */
+function isoWeekLabel(date: string): string {
+  const d = new Date(`${date}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7))
+  const year = d.getUTCFullYear()
+  const week = Math.ceil(((d.getTime() - Date.UTC(year, 0, 1)) / 86400000 + 1) / 7)
+  return `${year}W${String(week).padStart(2, '0')}`
+}
+
 /**
  * PSI Dashboard 数据源 API.
  *
@@ -25,6 +34,7 @@ export async function GET() {
       { data: dbCountries },
       psiRaw,
       throughRaw,
+      customerRaw,
     ] = await Promise.all([
       supabase.from('sku')
         .select('code, name, category, series, family')
@@ -49,12 +59,17 @@ export async function GET() {
         .not('through_ka_id', 'is', null)
         .order('week_label').order('id')
         .range(from, to)),
+      // FD 每天出给哪个客户（逐日明细，2026W40 起）。只喂 FD 视图，不参与任何汇总。RLS 同样按 country 隔离。
+      fetchAllRows((from, to) => supabase.from('fd_customer_st_daily')
+        .select('ka_id, through_ka_id, sku_id, ship_date, customer_name, qty', { count: 'exact' })
+        .order('ship_date').order('id')
+        .range(from, to)),
     ])
 
     if (!dbSkus || !dbKas || !dbCountries) {
       return NextResponse.json({
         backendError: 'Failed to load master data',
-        products: [], productsFamily: [], retailers: [], weeklyPSI: [], channelFlow: [], weeks: [], config: {}, userCountries: [],
+        products: [], productsFamily: [], retailers: [], weeklyPSI: [], channelFlow: [], customerDaily: [], weeks: [], config: {}, userCountries: [],
       })
     }
 
@@ -174,12 +189,30 @@ export async function GET() {
       }
     }).filter(Boolean)
 
+    // ─── customerDaily：FD 视图「给了谁」明细，一行 = 某天某 SKU 出给某客户的净台数 ──
+    const customerDaily = customerRaw.map((r: any) => {
+      const dist = kaById[r.ka_id]
+      const customer = kaById[r.through_ka_id]
+      const sku = skuById[r.sku_id]
+      if (!dist || !customer || !sku) return null
+      return {
+        Distributor: dist.name,
+        Retailer: customer.name,
+        Company: r.customer_name,
+        Model: sku.code,
+        date: r.ship_date,
+        week_label: isoWeekLabel(r.ship_date),
+        st: Number(r.qty) || 0,
+      }
+    }).filter(Boolean)
+
     return NextResponse.json({
       products,
       productsFamily,
       retailers,
       weeklyPSI,
       channelFlow,
+      customerDaily,
       weeks,
       config: {},
       userCountries: me.isAdmin

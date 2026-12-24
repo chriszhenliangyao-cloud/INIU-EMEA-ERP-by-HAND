@@ -30,7 +30,7 @@
 | `/admin/sales` | Sales Rep 主数据管理（含 super_admin 角色控制 + 国家分配 chips）| ✅ |
 | `/forecast?view=summary` | 4 国 × 动态月数预测 summary（admin 默认 · 含 Total/Stock-FD/Stock-HQ 列）| ✅ |
 | `/forecast?view=edit` | 销售填报 + Σ PO/Σ SO 历史参考 + Manage Channels modal（**周期一旦离开 draft，sales 自动锁定只读**）| ✅ |
-| `/psi` | PSI 周度看板（SO / ST / Stock / 派生 DOS · FD 视图 = 每 SKU 每周 ST/库存数字表 + 趋势图 · 持久 iframe · **Export Excel 完整格式**）| ✅ |
+| `/psi` | PSI 周度看板（SO / ST / Stock / 派生 DOS · FD 视图 = 每 SKU 每周 ST/库存数字表 + 趋势图 + 每次 ST 给了哪个客户 · 持久 iframe · **Export Excel 完整格式**）| ✅ |
 | `/performance` | 季度 KPI 记分卡（FCST vs Achieve vs Attainment% + Score）· 季度复盘翻卡（含上季 Target 列）| ✅ |
 | `/po` | 客户订单(PO)看板（按 PO Date × Qty Ordered · 未发货清单可填 notes · 表头内筛选）**暂仅 Chris 可见** | 🔒 |
 
@@ -88,6 +88,7 @@
 | `forecast_run` | 预测周期（`month_count` 字段：新 cycle=3 / 历史=4）|
 | `forecast_cell` | 每个 SKU × KA × 月的预测填报 |
 | `weekly_psi_v2` | PSI 宽表（每行 = country × ka × sku × week, 列 = si/so/st/stock）|
+| `fd_customer_st_daily` | FD 每天出给下游客户的明细（ka = 分销商, through_ka = 客户渠道, customer_name = 原始公司名），2026W40 起；不参与 `weekly_psi_v2` 汇总 |
 | `hq_stock` | INIU 总部仓库库存（admin only 写，待数据导入）|
 
 ### Audit logs（trigger 自动写入，append-only）
