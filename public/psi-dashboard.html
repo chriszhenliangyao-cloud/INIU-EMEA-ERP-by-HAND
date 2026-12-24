@@ -2961,7 +2961,8 @@ document.addEventListener('DOMContentLoaded', initApp);
       <div class="fdv-seg" id="fdv-range" role="group" aria-label="周数"></div>
       <select id="fdv-sort" class="fdv-ctl" aria-label="排序">
         <option value="series">按系列排</option>
-        <option value="stock">按最新库存排</option>
+        <option value="stock-desc">库存从高到低</option>
+        <option value="stock-asc">库存从低到高</option>
         <option value="st">按最新一周 ST 排</option>
       </select>
       <input id="fdv-search" class="fdv-ctl" type="search" placeholder="搜索 SKU 或客户" aria-label="搜索 SKU 或客户">
@@ -2999,6 +3000,7 @@ document.addEventListener('DOMContentLoaded', initApp);
   .fdv .fdv-sku .fdv-exp{ display:block; font-weight:400; font-size:12px; color:var(--fdv-blue); margin-top:2px; }
   .fdv .fdv-metric{ position:sticky; left:230px; z-index:1; text-align:left; font-weight:400; color:var(--fdv-mut); border-right:1px solid var(--fdv-strong); }
   .fdv thead .fdv-sku, .fdv thead .fdv-metric{ z-index:3; }
+  .fdv thead .fdv-metric button{ background:none; border:0; padding:0; font:inherit; font-weight:600; color:#111827; cursor:pointer; }
   .fdv .fdv-spark{ width:92px; padding:2px 8px; text-align:left; }
   .fdv .fdv-st td, .fdv .fdv-st .fdv-metric{ color:var(--fdv-blue); border-bottom:0; }
   .fdv .fdv-st td{ font-weight:600; }
@@ -3309,7 +3311,7 @@ document.addEventListener('DOMContentLoaded', initApp);
       var byCustomer = ui.mode === 'customer';
       $('fdv-mode').innerHTML = segHtml([['sku', '按 SKU 看'], ['customer', '按客户看']], ui.mode);
       $('fdv-sort').options[0].text = byCustomer ? '按合计排' : '按系列排';
-      $('fdv-sort').options[1].hidden = byCustomer;
+      $('fdv-sort').options[1].hidden = $('fdv-sort').options[2].hidden = byCustomer;
       $('fdv-dist').innerHTML = segHtml(distOptions, ui.dist);
       $('fdv-range').innerHTML = segHtml(RANGES, ui.range);
       if (!dists.length) {
@@ -3341,7 +3343,10 @@ document.addEventListener('DOMContentLoaded', initApp);
       });
       list.sort(function(a, b){
         if (sort === 'series') return a.series.localeCompare(b.series) || a.model.localeCompare(b.model);
-        return (b[sort][last] || 0) - (a[sort][last] || 0) || a.model.localeCompare(b.model);
+        // 跨系列排在一起；最新一周没有数据的始终排最后
+        var metric = sort === 'st' ? 'st' : 'stock', x = a[metric][last], y = b[metric][last];
+        if ((x == null) !== (y == null)) return x == null ? 1 : -1;
+        return (sort === 'stock-asc' ? x - y : y - x) || a.model.localeCompare(b.model);
       });
       function pick(values){ return idx.map(function(i){ return values[i] == null ? null : values[i]; }); }
       function total(metric){ return idx.map(function(i){ return list.reduce(function(s, r){ return add(s, r[metric][i]); }, null); }).map(function(v){ return v == null ? null : v; }); }
@@ -3442,7 +3447,8 @@ document.addEventListener('DOMContentLoaded', initApp);
           (selected ? '<button type="button" data-act="total">看合计</button>' : '<small>点任一 SKU 看它的趋势</small>') +
           '</th><td colspan="' + (idx.length + 1) + '" id="fdv-chart-cell"></td></tr>';
       }
-      html += '<tr><th class="fdv-sku">SKU</th><th class="fdv-metric">指标</th><th class="fdv-spark">趋势</th>' +
+      html += '<tr><th class="fdv-sku">SKU</th><th class="fdv-metric"><button type="button" data-act="sort-stock" title="按最新一周库存排序" aria-label="按最新一周库存排序，当前' +
+        (sort === 'stock-desc' ? '从高到低' : sort === 'stock-asc' ? '从低到高' : '未按库存排') + '">库存 ' + (sort === 'stock-desc' ? '↓' : sort === 'stock-asc' ? '↑' : '⇅') + '</button></th><th class="fdv-spark">趋势</th>' +
         idx.map(function(i){ return '<th data-week="' + WEEKS_ALL[i] + '">' + weekLabel(i) + '</th>'; }).join('') + '</tr></thead><tbody>';
       if (byCustomer) {
         html = customerHtml();
@@ -3484,7 +3490,7 @@ document.addEventListener('DOMContentLoaded', initApp);
       $('fdv-mode').addEventListener('click', function(e){
         var b = e.target.closest('button'); if (!b) return;
         ui.mode = b.getAttribute('data-v'); ui.pick = null;
-        if (ui.mode === 'customer' && $('fdv-sort').value === 'stock') $('fdv-sort').value = 'series';
+        if (ui.mode === 'customer' && $('fdv-sort').value.indexOf('stock') === 0) $('fdv-sort').value = 'series';
         render();
       });
       $('fdv-panel').addEventListener('click', function(e){
@@ -3520,6 +3526,13 @@ document.addEventListener('DOMContentLoaded', initApp);
           return;
         }
         if (act && act.getAttribute('data-act') === 'total') { ui.model = null; ui.customer = null; render(true); return; }
+        if (act && act.getAttribute('data-act') === 'sort-stock') {
+          var order = $('fdv-sort').value;
+          $('fdv-sort').value = order === 'stock-desc' ? 'stock-asc' : order === 'stock-asc' ? 'series' : 'stock-desc';
+          render(true);
+          $('fdv-scroll').scrollTop = 0;
+          return;
+        }
         if (act) { var key = act.getAttribute('data-key'); ui.open[key] = !ui.open[key]; render(true); return; }
         if (!row) return;
         if (String(window.getSelection())) return;   // 正在选中数字复制，不切换
