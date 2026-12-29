@@ -144,6 +144,7 @@ export async function GET() {
     const retailers = dbKas
       .filter((k: any) => (k.ka_type === 'retailer' || k.ka_type === 'distributor') && k.is_active !== false)
       .map((k: any) => ({
+        Id: k.id,
         Retailer: k.name,
         Country: countryById[k.country_id] ?? '',
         Status: 'Active',
@@ -153,6 +154,7 @@ export async function GET() {
 
     // ─── products / productsFamily（前端 PRODUCTS_META 派生用）─────────
     const products = (skusWithId ?? []).map((s: any) => ({
+      Id: s.id,
       Model: s.code,
       'Product Name': s.name,
       Category: s.category,
